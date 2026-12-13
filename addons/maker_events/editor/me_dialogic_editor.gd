@@ -82,9 +82,9 @@ func _init() -> void:
 	_code.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_code.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	_code.highlighter = DtlHighlighter.new()
+	_code.syntax_highlighter = DtlHighlighter.new()
 	_code.code_completion_enabled = true
-	_code.code_completion_request.connect(_fill_completions)
+	_code.code_completion_requested.connect(_fill_completions)
 	_code.text_changed.connect(_on_text_changed)
 	add_child(_code)
 

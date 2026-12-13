@@ -230,10 +230,6 @@ func _build_body() -> void:
 	right.add_child(_dialogic_editor)
 	_params.dialogic_editor = _dialogic_editor
 
-	# Condition params use a second small panel inside the conditions box.
-	_condition_params = MEParamsPanel.new()
-	_condition_params.custom_minimum_size = Vector2(0, 120)
-
 
 func _build_pages_ui(parent: VBoxContainer) -> void:
 	var pages_label := Label.new()
@@ -292,6 +288,9 @@ func _build_conditions_ui(parent: VBoxContainer) -> void:
 	cond_params_label.text = "Selected Condition"
 	cond_params_label.modulate = Color(1, 1, 1, 0.55)
 	parent.add_child(cond_params_label)
+	_condition_params = MEParamsPanel.new()
+	_condition_params.custom_minimum_size = Vector2(0, 120)
+	_condition_params.value_changed.connect(_on_param_edited)
 	parent.add_child(_condition_params)
 
 
