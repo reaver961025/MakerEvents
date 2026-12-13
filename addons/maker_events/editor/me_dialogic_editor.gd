@@ -34,6 +34,7 @@ var _choice_color := Color("a9dc76")
 
 func _init() -> void:
 	custom_minimum_size = Vector2(0, 220)
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 	# --- Path row ---
 	var path_row := HBoxContainer.new()
@@ -109,6 +110,7 @@ func _init() -> void:
 
 func show_timeline(command: MEShowTimelineCommand) -> void:
 	_command = command
+	visible = true
 	_path_edit.text = command.timeline_path
 	reload_from_disk()
 

@@ -54,6 +54,12 @@ func _enter_tree() -> void:
 	_globals_menu_item = "MakerEvents: Switches & Variables…"
 	add_tool_menu_item(_globals_menu_item, _open_globals)
 
+	# Documentation screenshot automation (see me_screenshot_hook.gd).
+	if OS.get_environment("ME_SHOTS") != "":
+		var hook := load(ADDON_DIR + "/editor/me_screenshot_hook.gd")
+		if hook != null:
+			hook.run(self, _dock)
+
 
 func _exit_tree() -> void:
 	if _globals_menu_item != "":

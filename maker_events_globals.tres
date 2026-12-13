@@ -1,0 +1,8 @@
+[gd_resource type="Resource" script_class="MEGlobals" format=3 uid="uid://con1pvb3n422w"]
+
+[ext_resource type="Script" uid="uid://ckkex6lq8ant4" path="res://addons/maker_events/resources/me_globals.gd" id="1_i0rff"]
+
+[resource]
+script = ExtResource("1_i0rff")
+switches = PackedStringArray("met_elder", "gate_open")
+variables = PackedStringArray()

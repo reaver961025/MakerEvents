@@ -569,7 +569,7 @@ func _append_command_rows(parent_item: TreeItem, list: Array, owner_res: Resourc
 				and _selected_ref.get("prop") == prop \
 				and _selected_ref.get("index") == idx
 		item.set_text(0, "%s◆ %s" % ["    ".repeat(depth + 1), cmd.summary()])
-		item.set_tooltip(0, cmd.command_name())
+		item.set_tooltip_text(0, cmd.command_name())
 		item.set_metadata(0, {"owner": owner_res, "prop": prop, "index": idx})
 		if is_selected:
 			item.select(0)

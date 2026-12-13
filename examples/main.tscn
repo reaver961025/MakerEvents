@@ -1,0 +1,237 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://examples/player.gd" id="1_kneti"]
+[ext_resource type="Script" path="res://addons/maker_events/runtime/maker_event.gd" id="2_ww3mm"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/me_event_page.gd" id="3_0ouyq"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/me_command.gd" id="4_wusyi"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/commands/me_play_sound_command.gd" id="5_703un"]
+[ext_resource type="AudioStream" path="res://examples/assets/chest_open.wav" id="6_a17vh"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/commands/me_show_timeline_command.gd" id="7_rqujh"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/commands/me_self_switch_command.gd" id="8_t70k7"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/me_condition.gd" id="9_sd88c"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/conditions/me_self_switch_condition.gd" id="10_4lcxq"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/commands/me_comment_command.gd" id="11_dvtxj"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/commands/me_switch_command.gd" id="12_wsucd"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/conditions/me_switch_condition.gd" id="13_jew0x"]
+[ext_resource type="AudioStream" path="res://examples/assets/door.wav" id="14_jrdrk"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/commands/me_screen_command.gd" id="15_dg012"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/commands/me_emit_signal_command.gd" id="16_xu8e7"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_7q0bf"]
+radius = 7.0
+
+[sub_resource type="Resource" id="Resource_863w4"]
+script = ExtResource("5_703un")
+stream = ExtResource("6_a17vh")
+note = "plug & play: registered by demo_handlers.gd"
+
+[sub_resource type="Resource" id="Resource_xm3sw"]
+script = ExtResource("7_rqujh")
+timeline_path = "res://dialogic/timelines/chest_open.dtl"
+
+[sub_resource type="Resource" id="Resource_lavso"]
+script = ExtResource("8_t70k7")
+
+[sub_resource type="Resource" id="Resource_2sago"]
+script = ExtResource("10_4lcxq")
+expected = false
+
+[sub_resource type="Resource" id="Resource_mhlk6"]
+script = ExtResource("3_0ouyq")
+page_name = "Closed"
+conditions = Array[ExtResource("9_sd88c")]([SubResource("Resource_2sago")])
+commands = Array[ExtResource("4_wusyi")]([SubResource("Resource_863w4"), SubResource("Resource_xm3sw"), SubResource("Resource_lavso")])
+
+[sub_resource type="Resource" id="Resource_shfcm"]
+script = ExtResource("11_dvtxj")
+text = "Nothing inside anymore."
+
+[sub_resource type="Resource" id="Resource_jewpp"]
+script = ExtResource("10_4lcxq")
+
+[sub_resource type="Resource" id="Resource_bndn1"]
+script = ExtResource("3_0ouyq")
+page_name = "Opened"
+conditions = Array[ExtResource("9_sd88c")]([SubResource("Resource_jewpp")])
+commands = Array[ExtResource("4_wusyi")]([SubResource("Resource_shfcm")])
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_jcu31"]
+size = Vector2(26, 26)
+
+[sub_resource type="Resource" id="Resource_6kytx"]
+script = ExtResource("7_rqujh")
+timeline_path = "res://dialogic/timelines/elder_intro.dtl"
+
+[sub_resource type="Resource" id="Resource_4l37i"]
+script = ExtResource("12_wsucd")
+switch_name = "met_elder"
+
+[sub_resource type="Resource" id="Resource_7flss"]
+script = ExtResource("13_jew0x")
+switch_name = "met_elder"
+expected = false
+
+[sub_resource type="Resource" id="Resource_0ywo2"]
+script = ExtResource("3_0ouyq")
+page_name = "First Meeting"
+conditions = Array[ExtResource("9_sd88c")]([SubResource("Resource_7flss")])
+commands = Array[ExtResource("4_wusyi")]([SubResource("Resource_6kytx"), SubResource("Resource_4l37i")])
+
+[sub_resource type="Resource" id="Resource_dpr6u"]
+script = ExtResource("7_rqujh")
+timeline_path = "res://dialogic/timelines/elder_again.dtl"
+
+[sub_resource type="Resource" id="Resource_pc53p"]
+script = ExtResource("13_jew0x")
+switch_name = "met_elder"
+
+[sub_resource type="Resource" id="Resource_qmyon"]
+script = ExtResource("3_0ouyq")
+page_name = "Again"
+conditions = Array[ExtResource("9_sd88c")]([SubResource("Resource_pc53p")])
+commands = Array[ExtResource("4_wusyi")]([SubResource("Resource_dpr6u")])
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_xoe3b"]
+size = Vector2(26, 26)
+
+[sub_resource type="Resource" id="Resource_2mjaj"]
+script = ExtResource("7_rqujh")
+timeline_path = "res://dialogic/timelines/gate_locked.dtl"
+
+[sub_resource type="Resource" id="Resource_7xs88"]
+script = ExtResource("13_jew0x")
+switch_name = "gate_open"
+expected = false
+
+[sub_resource type="Resource" id="Resource_ubdv6"]
+script = ExtResource("3_0ouyq")
+page_name = "Locked"
+conditions = Array[ExtResource("9_sd88c")]([SubResource("Resource_7xs88")])
+commands = Array[ExtResource("4_wusyi")]([SubResource("Resource_2mjaj")])
+
+[sub_resource type="Resource" id="Resource_5dnhq"]
+script = ExtResource("5_703un")
+stream = ExtResource("14_jrdrk")
+
+[sub_resource type="Resource" id="Resource_vbg2i"]
+script = ExtResource("15_dg012")
+effect = 2
+color = Color(1, 1, 1, 1)
+duration = 0.4
+
+[sub_resource type="Resource" id="Resource_go3we"]
+script = ExtResource("16_xu8e7")
+signal_name = "gate_opened"
+
+[sub_resource type="Resource" id="Resource_ty21c"]
+script = ExtResource("13_jew0x")
+switch_name = "gate_open"
+
+[sub_resource type="Resource" id="Resource_otxsf"]
+script = ExtResource("3_0ouyq")
+page_name = "Open"
+conditions = Array[ExtResource("9_sd88c")]([SubResource("Resource_ty21c")])
+commands = Array[ExtResource("4_wusyi")]([SubResource("Resource_5dnhq"), SubResource("Resource_vbg2i"), SubResource("Resource_go3we")])
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_6s0mg"]
+size = Vector2(56, 30)
+
+[node name="Main" type="Node2D" unique_id=1536479235]
+
+[node name="Grass" type="ColorRect" parent="." unique_id=1082175764]
+offset_right = 640.0
+offset_bottom = 360.0
+color = Color(0.2901961, 0.41960785, 0.30980393, 1)
+
+[node name="Path" type="ColorRect" parent="." unique_id=540490338]
+offset_left = 280.0
+offset_right = 360.0
+offset_bottom = 360.0
+color = Color(0.6901961, 0.6039216, 0.43137255, 1)
+
+[node name="WallTop" type="ColorRect" parent="." unique_id=399550718]
+offset_right = 640.0
+offset_bottom = 16.0
+color = Color(0.41960785, 0.31764707, 0.21960784, 1)
+
+[node name="WallLeft" type="ColorRect" parent="." unique_id=1651569901]
+offset_right = 16.0
+offset_bottom = 360.0
+color = Color(0.41960785, 0.31764707, 0.21960784, 1)
+
+[node name="WallRight" type="ColorRect" parent="." unique_id=289623588]
+offset_left = 624.0
+offset_right = 640.0
+offset_bottom = 360.0
+color = Color(0.41960785, 0.31764707, 0.21960784, 1)
+
+[node name="WallBottom" type="ColorRect" parent="." unique_id=950303609]
+offset_top = 344.0
+offset_right = 640.0
+offset_bottom = 360.0
+color = Color(0.41960785, 0.31764707, 0.21960784, 1)
+
+[node name="GateDoor" type="ColorRect" parent="." unique_id=55241229]
+offset_left = 292.0
+offset_top = 16.0
+offset_right = 348.0
+offset_bottom = 44.0
+color = Color(0.6039216, 0.63529414, 0.6784314, 1)
+
+[node name="Player" type="CharacterBody2D" parent="." unique_id=488190663 groups=["player"]]
+position = Vector2(320, 280)
+script = ExtResource("1_kneti")
+
+[node name="@CollisionShape2D@7" type="CollisionShape2D" parent="Player" unique_id=66975551]
+shape = SubResource("CircleShape2D_7q0bf")
+
+[node name="Body" type="ColorRect" parent="Player" unique_id=1963134375]
+offset_left = -8.0
+offset_top = -12.0
+offset_right = 8.0
+offset_bottom = 12.0
+color = Color(0.3019608, 0.60784316, 0.9019608, 1)
+
+[node name="Chest" type="Area2D" parent="." unique_id=1653590711]
+position = Vector2(200, 220)
+script = ExtResource("2_ww3mm")
+event_id = "ev_chest"
+pages = Array[ExtResource("3_0ouyq")]([SubResource("Resource_mhlk6"), SubResource("Resource_bndn1")])
+
+[node name="@CollisionShape2D@8" type="CollisionShape2D" parent="Chest" unique_id=1692356526]
+shape = SubResource("RectangleShape2D_jcu31")
+
+[node name="Visual" type="ColorRect" parent="Chest" unique_id=2053657994]
+offset_left = -11.0
+offset_top = -9.0
+offset_right = 11.0
+offset_bottom = 9.0
+color = Color(0.65882355, 0.41960785, 0.19607843, 1)
+
+[node name="Elder" type="Area2D" parent="." unique_id=982540572]
+position = Vector2(430, 200)
+script = ExtResource("2_ww3mm")
+event_id = "ev_elder"
+pages = Array[ExtResource("3_0ouyq")]([SubResource("Resource_0ywo2"), SubResource("Resource_qmyon")])
+
+[node name="@CollisionShape2D@9" type="CollisionShape2D" parent="Elder" unique_id=1724141256]
+shape = SubResource("RectangleShape2D_xoe3b")
+
+[node name="Visual" type="ColorRect" parent="Elder" unique_id=136825821]
+offset_left = -8.0
+offset_top = -12.0
+offset_right = 8.0
+offset_bottom = 12.0
+color = Color(0.53333336, 0.34117648, 0.7882353, 1)
+
+[node name="Gate" type="Area2D" parent="." unique_id=1424192738]
+position = Vector2(320, 60)
+script = ExtResource("2_ww3mm")
+event_id = "ev_gate"
+pages = Array[ExtResource("3_0ouyq")]([SubResource("Resource_ubdv6"), SubResource("Resource_otxsf")])
+
+[node name="@CollisionShape2D@10" type="CollisionShape2D" parent="Gate" unique_id=738546663]
+shape = SubResource("RectangleShape2D_6s0mg")
+
+[node name="Spawn" type="Marker2D" parent="." unique_id=1461795816]
+position = Vector2(320, 120)
