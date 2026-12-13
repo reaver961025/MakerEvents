@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="MECommonEvents" format=3]
+
+[ext_resource type="Script" path="res://addons/maker_events/resources/me_event_page.gd" id="1_6xybb"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/me_command.gd" id="2_ndfmj"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/commands/me_variable_command.gd" id="3_hp4s5"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/me_condition.gd" id="4_jaaey"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/me_common_events.gd" id="5_kcslx"]
+
+[sub_resource type="Resource" id="Resource_46eeg"]
+script = ExtResource("3_hp4s5")
+variable_name = "gems"
+value = 7
+
+[sub_resource type="Resource" id="Resource_86qpu"]
+script = ExtResource("1_6xybb")
+page_name = "reward"
+commands = Array[ExtResource("2_ndfmj")]([SubResource("Resource_46eeg")])
+
+[resource]
+script = ExtResource("5_kcslx")
+events = Array[ExtResource("1_6xybb")]([SubResource("Resource_86qpu")])
