@@ -265,13 +265,14 @@ func _dialogic_node() -> Node:
 
 
 ## One-way mirror: MakerEvents state → Dialogic variables with `me_` prefix,
-## so timelines can branch on `{me_gate_open}` etc.
+## so timelines can branch on `{me_gate_open}` etc. Dialogic refuses unknown
+## variables, so the bridge creates them in `var_storage` on first use.
 func _mirror_to_dialogic(state_name: String, value: Variant) -> void:
 	if not ProjectSettings.get_setting("maker_events/dialogic/mirror_state", true):
 		return
 	var dialogic := _dialogic_node()
 	if dialogic != null:
-		dialogic.VAR.set_variable("me_" + state_name, value)
+		_dialogic_set_var(dialogic, state_name, value)
 
 
 ## Pushes every switch and variable into Dialogic (called before timelines
@@ -284,9 +285,17 @@ func _sync_all_to_dialogic(dialogic: Node = null) -> void:
 	if dialogic == null:
 		return
 	for switch_name in switches:
-		dialogic.VAR.set_variable("me_" + str(switch_name), switches[switch_name])
+		_dialogic_set_var(dialogic, str(switch_name), switches[switch_name])
 	for variable_name in variables:
-		dialogic.VAR.set_variable("me_" + str(variable_name), variables[variable_name])
+		_dialogic_set_var(dialogic, str(variable_name), variables[variable_name])
+
+
+func _dialogic_set_var(dialogic: Node, state_name: String, value: Variant) -> void:
+	var var_name := "me_" + state_name
+	if dialogic.VAR.has(var_name):
+		dialogic.VAR.set_variable(var_name, value)
+	else:
+		dialogic.VAR.var_storage[var_name] = value
 
 
 # === COMMON EVENTS =========================================================
