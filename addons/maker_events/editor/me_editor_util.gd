@@ -1,7 +1,7 @@
 @tool
 class_name MEEditorUtil
 extends RefCounted
-## Editor-side helpers shared by the dock, inspector and resource setters.
+## Editor-side helpers shared by the editor section, inspector and resources.
 ## All functions are editor-only; safe no-ops at runtime.
 
 const DEFAULT_GLOBALS_PATH := "res://maker_events_globals.tres"

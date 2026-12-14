@@ -10,10 +10,11 @@ orchestrates commands; *your game* decides how every action actually executes
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │  EDITOR (addons/maker_events/editor)                         │
-│  Dock styled after RPG Maker MV's event editor:              │
-│  pages → conditions → command list → command parameter form  │
+│  Dedicated bottom-panel section (Dialogic 2 style), tabs:    │
+│  Event Editor (browser → pages → conditions → command list   │
+│  → parameter form) · Common Events · Switches & Variables    │
+│  · Settings, on a shared theme (me_theme.gd)                 │
 │  + embedded Dialogic timeline (.dtl) editor                  │
-│  + global switches/variables database editor                 │
 ├──────────────────────────────────────────────────────────────┤
 │  RESOURCES (addons/maker_events/resources)                   │
 │  MEEventPage · MECondition (+ subclasses) · MECommand (+ sub) │
@@ -100,24 +101,29 @@ Detected automatically (`ProjectSettings.has_setting("autoload/Dialogic")`).
 
 ## Editor UI (RPG Maker MV style)
 
-`MEventDock` is added to the Godot editor as a dock (plus an
-**Edit Event…** button in the inspector of every `MEEvent` node):
+The editor is a **dedicated bottom-panel section** (like Dialogic 2's own
+section), registered by the plugin and raised from the tool menu or from the
+**Edit Event…** button in the inspector of every `MEEvent` node. It has four
+tabs on a shared theme (`me_theme.gd`):
 
-- **Left column**: page list (`Page 001`, `Page 002`, …) with add/duplicate/
-  delete/reorder, and below it the conditions form — the same checkboxes-and-
-  fields layout as MV's page conditions.
-- **Center column**: the command list (indented tree for If/Else blocks) with
-  insert/apply/cancel. The **command picker** popup groups every registered
-  command type by category (Message, Logic, State, Audio, Movement, Scene,
-  Advanced) like MV's tabbed command window.
-- **Right column**: parameter form for the selected command (generated from
-  its exported properties), switching to the embedded Dialogic editor when a
-  timeline command is selected.
-- **Globals database**: a project-wide `MEGlobals` `.tres` lists named global
-  switches and variables; every condition/command editor shows them as
+- **Event Editor**: an in-scene event browser (a chip per `MEEvent` in the
+  edited scene), then the MV layout — **left column**: page list
+  (`Page 001`, `Page 002`, …) with add/duplicate/delete/reorder plus the
+  trigger and *Through* options, and below it the conditions form; **center
+  column**: the command list (indented tree for If/Else blocks) with a
+  right-click context menu; **right column**: parameter form for the selected
+  command (generated from its exported properties), switching to the embedded
+  Dialogic editor when a timeline command is selected. The **command picker**
+  popup groups every registered command type by category (Message, Logic,
+  State, Audio, Movement, Scene, Advanced) like MV's tabbed command window.
+- **Common Events**: the shared `MECommonEvents` `.tres` — searchable list,
+  inline renaming, same command machinery; callable from any page via
+  `MECallCommonEventCommand`.
+- **Switches & Variables**: a project-wide `MEGlobals` `.tres` lists named
+  global switches and variables; every condition/command editor shows them as
   dropdowns, exactly like MV's switch/variable pickers.
-- **Common events**: a shared `MECommonEvents` `.tres` (edited from the dock's
-  header menu) callable from any page via `MECallCommonEventCommand`.
+- **Settings**: plugin project settings, Dialogic integration status and
+  links.
 
 Everything you build is stored in your scene files and `.tres` resources —
 no JSON, no proprietary formats, plain Godot resources all the way down.

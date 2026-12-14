@@ -1,26 +1,18 @@
 @tool
-class_name MEEventDock
+class_name MEEventEditor
 extends VBoxContainer
-## The RPG Maker MV style event editor, as an editor dock.
+## The RPG Maker MV style event editor — one view of the MakerEvents section.
 ##
-## Layout (when an MEEvent is selected):
-## - Top: numbered page buttons (MV style) with add/duplicate/delete/move.
-## - Left: the page's conditions (all must match) + "on finish" changes.
-## - Center: the command list, indented for If/Else blocks, with the command
-##   picker popup (grouped by category, searchable).
-## - Right: parameter form for the selected item + the integrated Dialogic
-##   timeline editor for Show Timeline commands.
-##
-## In "Common Events" mode the left column lists shared pages instead; the
-## command editor reuses the same machinery.
+## Two modes:
+## - EVENT: an event browser on top (every MEEvent in the edited scene), then
+##   pages → conditions → command list → parameter form + integrated Dialogic
+##   timeline editor.
+## - COMMON: the project's shared events list on the left instead, reusing the
+##   same command editing machinery.
 ##
 ## Every structural change goes through the editor's undo/redo history.
 
 enum Mode { EVENT, COMMON }
-
-signal event_open_requested  # header menu wants the common events list
-
-const DOCK_SCENE := null  # built programmatically
 
 var undo: EditorUndoRedoManager = null
 var editor_plugin: EditorPlugin = null
@@ -31,163 +23,113 @@ var _page_index: int = -1
 var _common_events: MECommonEvents = null
 var _common_index: int = -1
 
-# UI
-var _target_label: Label
-var _pages_row: HBoxContainer
+# --- Browser (EVENT mode) ---
+var _browser_box: PanelContainer
+var _browser_row: HBoxContainer
+
+# --- Left column ---
 var _event_ui: VBoxContainer
-var _common_ui: VBoxContainer
-var _common_list: ItemList
-var _common_name_edit: LineEdit
-var _conditions_box: VBoxContainer
+var _pages_row: HBoxContainer
+var _trigger_combo: OptionButton
+var _through_check: CheckBox
 var _conditions_list: VBoxContainer
 var _condition_add_type: OptionButton
 var _condition_params: MEParamsPanel
 var _on_finish_box: VBoxContainer
+
+var _common_ui: VBoxContainer
+var _common_search: LineEdit
+var _common_list: ItemList
+var _common_name_edit: LineEdit
+
+# --- Center column ---
+var _commands_header: Label
 var _commands_tree: Tree
-var _commands_label: Label
+var _params_header: Label
 var _params: MEParamsPanel
 var _dialogic_editor: MEDialogicTimelineEditor
 var _picker: MECommandPicker
-var _auto_follow: CheckButton
+var _context_menu: PopupMenu
+
+# --- Status bar ---
+var _status_target: Label
+var _status_warning: Label
+var _status_dialogic: Label
 
 # Selection within the command tree: {owner: Resource, prop: String, index: int}
 var _selected_ref: Dictionary = {}
-# Same for conditions
 var _selected_condition_index: int = -1
 
 var _rebuilding := false
 
 
-func _init() -> void:
-	name = "MakerEvents"
-	custom_minimum_size = Vector2(720, 320)
-	_build_header()
+func _init(mode: int = Mode.EVENT) -> void:
+	_mode = mode
+	name = "EventEditor" if mode == Mode.EVENT else "CommonEventsEditor"
+	add_theme_constant_override("separation", 8)
+
+	if mode == Mode.EVENT:
+		_build_browser()
 	_build_body()
+	_build_status_bar()
 	_build_picker()
+	# This view is fixed to one mode: show only the matching left column.
+	_event_ui.visible = _mode == Mode.EVENT
+	_common_ui.visible = _mode == Mode.COMMON
+	if mode == Mode.COMMON:
+		_load_common_events()
 
 
 # ========================================================================
 # UI CONSTRUCTION
 # ========================================================================
 
-func _build_header() -> void:
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 8)
-	add_child(header)
-
-	var icon := TextureRect.new()
-	if ResourceLoader.exists("res://addons/maker_events/icons/event.svg"):
-		icon.texture = load("res://addons/maker_events/icons/event.svg")
-	icon.custom_minimum_size = Vector2(24, 24)
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	header.add_child(icon)
-
-	var title := Label.new()
-	title.text = "MakerEvents"
-	title.add_theme_font_size_override("font_size", 15)
-	header.add_child(title)
-
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(spacer)
-
-	_auto_follow = CheckButton.new()
-	_auto_follow.text = "Follow selection"
-	_auto_follow.tooltip_text = "Open the editor whenever an MEEvent node is selected"
-	_auto_follow.button_pressed = true
-	_auto_follow.toggled.connect(func(_on: bool) -> void: pass)
-	header.add_child(_auto_follow)
-
-	var globals_btn := Button.new()
-	globals_btn.text = "Switches & Variables…"
-	globals_btn.pressed.connect(_open_globals_editor)
-	header.add_child(globals_btn)
+func _build_browser() -> void:
+	_browser_box = PanelContainer.new()
+	_browser_box.theme_type_variation = "MEPanelSoft"
+	add_child(_browser_box)
+	_browser_row = HBoxContainer.new()
+	_browser_row.add_theme_constant_override("separation", 6)
+	_browser_box.add_child(_browser_row)
+	_rebuild_browser()
 
 
 func _build_body() -> void:
-	_target_label = Label.new()
-	_target_label.text = "Select an MEEvent node to edit it."
-	_target_label.modulate = Color(1, 1, 1, 0.7)
-	_target_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	add_child(_target_label)
-
-	var mode_row := HBoxContainer.new()
-	mode_row.add_theme_constant_override("separation", 4)
-	add_child(mode_row)
-	var event_tab := Button.new()
-	event_tab.text = "Event Pages"
-	event_tab.toggle_mode = true
-	event_tab.button_pressed = true
-	event_tab.focus_mode = Control.FOCUS_NONE
-	var common_tab := Button.new()
-	common_tab.text = "Common Events"
-	common_tab.toggle_mode = true
-	common_tab.focus_mode = Control.FOCUS_NONE
-	var tab_group := ButtonGroup.new()
-	event_tab.button_group = tab_group
-	common_tab.button_group = tab_group
-	event_tab.pressed.connect(func() -> void: _set_mode(Mode.EVENT))
-	common_tab.pressed.connect(func() -> void: _set_mode(Mode.COMMON))
-	mode_row.add_child(event_tab)
-	mode_row.add_child(common_tab)
-
 	var split := HSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	split.add_theme_constant_override("separation", 10)
 	add_child(split)
 
-	# --- Left column: pages + conditions (event mode) ---
+	# --- Left column ---
 	var left := VBoxContainer.new()
-	left.custom_minimum_size = Vector2(280, 0)
-	left.add_theme_constant_override("separation", 6)
+	left.custom_minimum_size = Vector2(300, 0)
+	left.add_theme_constant_override("separation", 8)
 	split.add_child(left)
 
 	_event_ui = VBoxContainer.new()
-	_event_ui.add_theme_constant_override("separation", 6)
+	_event_ui.add_theme_constant_override("separation", 8)
+	_event_ui.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left.add_child(_event_ui)
 	_build_pages_ui(_event_ui)
+	_build_conditions_ui(_event_ui)
 
-	_conditions_box = VBoxContainer.new()
-	_conditions_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_conditions_box.add_theme_constant_override("separation", 4)
-	_event_ui.add_child(_conditions_box)
-	_build_conditions_ui(_conditions_box)
-
-	# --- Left column: common events list (common mode) ---
 	_common_ui = VBoxContainer.new()
-	_common_ui.add_theme_constant_override("separation", 6)
+	_common_ui.add_theme_constant_override("separation", 8)
+	_common_ui.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_common_ui.visible = false
 	left.add_child(_common_ui)
-	var common_label := Label.new()
-	common_label.text = "Common Events"
-	common_label.modulate = Color(1, 1, 1, 0.7)
-	_common_ui.add_child(common_label)
-	_common_list = ItemList.new()
-	_common_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_common_list.item_selected.connect(_on_common_selected)
-	_common_ui.add_child(_common_list)
-	var common_buttons := HBoxContainer.new()
-	_common_ui.add_child(common_buttons)
-	_add_icon_button(common_buttons, "+", "Add common event", _add_common)
-	_add_icon_button(common_buttons, "🗑", "Delete selected common event", _delete_common)
-	_add_icon_button(common_buttons, "▲", "Move up", _move_common.bind(-1))
-	_add_icon_button(common_buttons, "▼", "Move down", _move_common.bind(1))
-	var reload_common := Button.new()
-	reload_common.text = "Reload"
-	reload_common.tooltip_text = "Reload the common events file"
-	reload_common.pressed.connect(_load_common_events)
-	_common_ui.add_child(reload_common)
+	_build_common_ui(_common_ui)
 
 	# --- Center column: command list ---
 	var center := VBoxContainer.new()
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	center.add_theme_constant_override("separation", 4)
+	center.add_theme_constant_override("separation", 6)
 	split.add_child(center)
-	_commands_label = Label.new()
-	_commands_label.text = "Event Commands"
-	_commands_label.modulate = Color(1, 1, 1, 0.7)
-	center.add_child(_commands_label)
+	_commands_header = Label.new()
+	_commands_header.text = "Event Commands"
+	_commands_header.modulate = METheme.ACCENT
+	center.add_child(_commands_header)
 	_commands_tree = Tree.new()
 	_commands_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_commands_tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -195,35 +137,49 @@ func _build_body() -> void:
 	_commands_tree.allow_reselect = true
 	_commands_tree.item_selected.connect(_on_command_row_selected)
 	_commands_tree.item_activated.connect(_on_command_row_selected)
+	_commands_tree.gui_input.connect(_on_commands_gui_input)
 	_commands_tree.set_column_expand(0, true)
-	center.add_child(_commands_tree)
+	var commands_card := PanelContainer.new()
+	commands_card.theme_type_variation = "MEPanel"
+	commands_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	commands_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center.add_child(commands_card)
+	commands_card.add_child(_commands_tree)
 	var command_buttons := HBoxContainer.new()
 	command_buttons.add_theme_constant_override("separation", 4)
 	center.add_child(command_buttons)
 	var add_btn := Button.new()
-	add_btn.text = "+ Add Command…"
+	add_btn.text = "+  Add Command…"
 	add_btn.tooltip_text = "Insert a command (RPG Maker MV style picker)"
+	add_btn.focus_mode = Control.FOCUS_NONE
 	add_btn.pressed.connect(_open_command_picker)
 	command_buttons.add_child(add_btn)
-	_add_icon_button(command_buttons, "⧉", "Duplicate selected command", _duplicate_command)
-	_add_icon_button(command_buttons, "🗑", "Delete selected command", _delete_command)
-	_add_icon_button(command_buttons, "▲", "Move up", _move_command.bind(-1))
-	_add_icon_button(command_buttons, "▼", "Move down", _move_command.bind(1))
+	command_buttons.add_child(METheme.icon_button("⧉", "Duplicate selected command", _duplicate_command))
+	command_buttons.add_child(METheme.icon_button("🗑", "Delete selected command", _delete_command))
+	command_buttons.add_child(METheme.icon_button("▲", "Move up", _move_command.bind(-1)))
+	command_buttons.add_child(METheme.icon_button("▼", "Move down", _move_command.bind(1)))
 
 	# --- Right column: parameters + Dialogic editor ---
 	var right := VBoxContainer.new()
-	right.custom_minimum_size = Vector2(300, 0)
+	right.custom_minimum_size = Vector2(320, 0)
 	right.add_theme_constant_override("separation", 6)
 	split.add_child(right)
-	var params_label := Label.new()
-	params_label.text = "Parameters"
-	params_label.modulate = Color(1, 1, 1, 0.7)
-	right.add_child(params_label)
+	_params_header = Label.new()
+	_params_header.text = "Parameters"
+	_params_header.modulate = METheme.ACCENT
+	right.add_child(_params_header)
 	_params = MEParamsPanel.new()
+	_params.empty_hint = "Select a command to edit its parameters."
 	_params.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_params.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_params.edited_changed.connect(_on_params_edited_changed)
 	_params.value_changed.connect(_on_param_edited)
-	right.add_child(_params)
+	var params_card := PanelContainer.new()
+	params_card.theme_type_variation = "MEPanel"
+	params_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	params_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	params_card.add_child(_params)
+	right.add_child(params_card)
 	_dialogic_editor = MEDialogicTimelineEditor.new()
 	_dialogic_editor.visible = false
 	_dialogic_editor.timeline_saved.connect(_on_timeline_saved)
@@ -232,66 +188,122 @@ func _build_body() -> void:
 
 
 func _build_pages_ui(parent: VBoxContainer) -> void:
-	var pages_label := Label.new()
-	pages_label.text = "Pages  (top has priority, MV rule)"
-	pages_label.modulate = Color(1, 1, 1, 0.7)
-	parent.add_child(pages_label)
+	var section := METheme.make_section(parent, "PAGES  ·  top page has priority", METheme.ACCENT)
 	_pages_row = HBoxContainer.new()
 	_pages_row.add_theme_constant_override("separation", 3)
-	parent.add_child(_pages_row)
+	section.add_child(_pages_row)
 	var page_buttons := HBoxContainer.new()
 	page_buttons.add_theme_constant_override("separation", 3)
-	parent.add_child(page_buttons)
-	_add_icon_button(page_buttons, "+ Page", "Add a new page", _add_page)
-	_add_icon_button(page_buttons, "⧉", "Duplicate current page", _duplicate_page)
-	_add_icon_button(page_buttons, "🗑", "Delete current page", _delete_page)
-	_add_icon_button(page_buttons, "◀", "Move page up (higher priority)", _move_page.bind(-1))
-	_add_icon_button(page_buttons, "▶", "Move page down", _move_page.bind(1))
+	section.add_child(page_buttons)
+	page_buttons.add_child(METheme.icon_button("+ Page", "Add a new page", _add_page, METheme.ACCENT))
+	page_buttons.add_child(METheme.icon_button("⧉", "Duplicate current page", _duplicate_page))
+	page_buttons.add_child(METheme.icon_button("🗑", "Delete current page", _delete_page))
+	page_buttons.add_child(METheme.icon_button("◀", "Move page up (higher priority)", _move_page.bind(-1)))
+	page_buttons.add_child(METheme.icon_button("▶", "Move page down", _move_page.bind(1)))
+	var meta_row := HBoxContainer.new()
+	meta_row.add_theme_constant_override("separation", 6)
+	section.add_child(meta_row)
+	_trigger_combo = OptionButton.new()
+	_trigger_combo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_trigger_combo.tooltip_text = "When this page's commands run (MV trigger)"
+	for t in MEEventPage.TRIGGER_NAMES.values():
+		_trigger_combo.add_item(t)
+	_trigger_combo.item_selected.connect(func(idx: int) -> void: _commit_page_edit("trigger", idx))
+	meta_row.add_child(_trigger_combo)
+	_through_check = CheckBox.new()
+	_through_check.text = "Through"
+	_through_check.tooltip_text = "The player can walk over the event while this page is active"
+	_through_check.toggled.connect(func(on: bool) -> void: _commit_page_edit("through", on))
+	meta_row.add_child(_through_check)
 
 
 func _build_conditions_ui(parent: VBoxContainer) -> void:
-	var label := Label.new()
-	label.text = "Conditions  (all must match)"
-	label.modulate = Color(1, 1, 1, 0.7)
-	parent.add_child(label)
+	var section := METheme.make_section(parent, "CONDITIONS  ·  all must match", METheme.ACCENT, true)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	parent.add_child(scroll)
+	section.add_child(scroll)
 	_conditions_list = VBoxContainer.new()
 	_conditions_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_conditions_list.add_theme_constant_override("separation", 2)
 	scroll.add_child(_conditions_list)
 	var add_row := HBoxContainer.new()
 	add_row.add_theme_constant_override("separation", 4)
-	parent.add_child(add_row)
+	section.add_child(add_row)
 	_condition_add_type = OptionButton.new()
 	_condition_add_type.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for c in [["Switch", MESwitchCondition], ["Self Switch", MESelfSwitchCondition], ["Variable", MEVariableCondition], ["Method (custom code)", MEMethodCondition]]:
 		_condition_add_type.add_item(c[0])
 		_condition_add_type.set_item_metadata(_condition_add_type.item_count - 1, c[1])
 	add_row.add_child(_condition_add_type)
-	var add_cond := Button.new()
-	add_cond.text = "+"
-	add_cond.pressed.connect(_add_condition)
-	add_row.add_child(add_cond)
-	parent.add_child(HSeparator.new())
-	var on_finish_label := Label.new()
-	on_finish_label.text = "On Finish"
-	on_finish_label.modulate = Color(1, 1, 1, 0.55)
-	parent.add_child(on_finish_label)
-	_on_finish_box = VBoxContainer.new()
-	_on_finish_box.add_theme_constant_override("separation", 3)
-	parent.add_child(_on_finish_box)
-	parent.add_child(HSeparator.new())
-	var cond_params_label := Label.new()
-	cond_params_label.text = "Selected Condition"
-	cond_params_label.modulate = Color(1, 1, 1, 0.55)
-	parent.add_child(cond_params_label)
+	add_row.add_child(METheme.icon_button("+", "Add condition", _add_condition, METheme.ACCENT))
+	var cond_card := PanelContainer.new()
+	cond_card.theme_type_variation = "MEPanelSoft"
+	cond_card.custom_minimum_size = Vector2(0, 130)
+	section.add_child(cond_card)
 	_condition_params = MEParamsPanel.new()
-	_condition_params.custom_minimum_size = Vector2(0, 120)
+	_condition_params.empty_hint = "Select a condition to edit it."
 	_condition_params.value_changed.connect(_on_param_edited)
-	parent.add_child(_condition_params)
+	cond_card.add_child(_condition_params)
+	var finish_section := METheme.make_section(_event_ui, "ON FINISH  ·  applied when the page ends", METheme.HIGHLIGHT)
+	_on_finish_box = finish_section
+
+
+func _build_common_ui(parent: VBoxContainer) -> void:
+	var section := METheme.make_section(parent, "COMMON EVENTS", METheme.ACCENT, true)
+	_common_search = LineEdit.new()
+	_common_search.placeholder_text = "Search…"
+	_common_search.clear_button_enabled = true
+	_common_search.text_changed.connect(func(_t: String) -> void: _rebuild_common_list())
+	section.add_child(_common_search)
+	_common_list = ItemList.new()
+	_common_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_common_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_common_list.allow_reselect = true
+	_common_list.item_selected.connect(_on_common_selected)
+	section.add_child(_common_list)
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 3)
+	section.add_child(buttons)
+	buttons.add_child(METheme.icon_button("+", "Add common event", _add_common, METheme.ACCENT))
+	buttons.add_child(METheme.icon_button("⧉", "Duplicate selected common event", _duplicate_common))
+	buttons.add_child(METheme.icon_button("🗑", "Delete selected common event", _delete_common))
+	buttons.add_child(METheme.icon_button("▲", "Move up", _move_common.bind(-1)))
+	buttons.add_child(METheme.icon_button("▼", "Move down", _move_common.bind(1)))
+	buttons.add_child(METheme.icon_button("↻", "Reload from disk", _reload_common))
+	var rename_row := HBoxContainer.new()
+	rename_row.add_theme_constant_override("separation", 6)
+	section.add_child(rename_row)
+	var name_label := Label.new()
+	name_label.text = "Name:"
+	name_label.modulate = Color(1, 1, 1, 0.6)
+	rename_row.add_child(name_label)
+	_common_name_edit = LineEdit.new()
+	_common_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_common_name_edit.placeholder_text = "snake_case name (used by Call Common Event)"
+	_common_name_edit.text_changed.connect(_on_common_renamed)
+	rename_row.add_child(_common_name_edit)
+
+
+func _build_status_bar() -> void:
+	var bar := PanelContainer.new()
+	bar.theme_type_variation = "MEStatusBar"
+	add_child(bar)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	bar.add_child(row)
+	_status_target = Label.new()
+	_status_target.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status_target.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(_status_target)
+	_status_warning = Label.new()
+	_status_warning.modulate = METheme.HIGHLIGHT
+	_status_warning.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(_status_warning)
+	_status_dialogic = Label.new()
+	_status_dialogic.modulate = METheme.SUCCESS if MEEditorUtil.dialogic_installed() else Color(1, 1, 1, 0.4)
+	_status_dialogic.text = "● Dialogic 2 connected" if MEEditorUtil.dialogic_installed() else "● Dialogic 2 not installed"
+	row.add_child(_status_dialogic)
 
 
 func _build_picker() -> void:
@@ -300,30 +312,25 @@ func _build_picker() -> void:
 	add_child(_picker)
 
 
-func _add_icon_button(row: HBoxContainer, text: String, tip: String, handler: Callable) -> void:
-	var b := Button.new()
-	b.text = text
-	b.tooltip_text = tip
-	b.focus_mode = Control.FOCUS_NONE
-	b.pressed.connect(handler)
-	row.add_child(b)
-
-
 # ========================================================================
 # PUBLIC API
 # ========================================================================
 
-## Opens an event node in the dock (called by the inspector button).
+## Opens an event node (EVENT mode, called by the panel / inspector button).
 func open_event(event: MEEvent) -> void:
-	_set_mode(Mode.EVENT)
+	if _mode != Mode.EVENT:
+		return
 	_event = event
 	_page_index = 0 if event.pages.size() > 0 else -1
 	_rebuild_all()
+	_rebuild_browser()
 
 
-## Opens the common events list.
+## Shows the common events list (COMMON mode).
 func open_common() -> void:
-	_set_mode(Mode.COMMON)
+	if _mode != Mode.COMMON:
+		return
+	_load_common_events()
 
 
 ## Called when the edited scene changes or a node disappears.
@@ -332,34 +339,100 @@ func handle_scene_changed() -> void:
 		_event = null
 		_page_index = -1
 		_rebuild_all()
+	if _mode == Mode.EVENT:
+		_rebuild_browser()
 
 
 func wants_auto_follow() -> bool:
-	return _auto_follow.button_pressed
+	var panel := _find_panel()
+	return panel.wants_auto_follow() if panel != null else true
+
+
+# ========================================================================
+# EVENT BROWSER (EVENT mode)
+# ========================================================================
+
+## Rebuilds the row of event chips from the MEEvent nodes of the edited scene.
+func _rebuild_browser() -> void:
+	if _mode != Mode.EVENT or _browser_row == null:
+		return
+	for child in _browser_row.get_children():
+		_browser_row.remove_child(child)
+		child.queue_free()
+	var pin := Label.new()
+	pin.text = "Events in scene:"
+	pin.modulate = Color(1, 1, 1, 0.6)
+	_browser_row.add_child(pin)
+	var events := _scan_scene_events()
+	if events.is_empty():
+		var hint := Label.new()
+		hint.text = "none — add an MEEvent node (create node → MEEvent) and select it"
+		hint.modulate = Color(1, 1, 1, 0.4)
+		_browser_row.add_child(hint)
+	var group := ButtonGroup.new()
+	for event in events:
+		var chip := Button.new()
+		chip.toggle_mode = true
+		chip.button_group = group
+		chip.focus_mode = Control.FOCUS_NONE
+		chip.text = event.name
+		chip.icon = load("res://addons/maker_events/icons/event.svg") if ResourceLoader.exists("res://addons/maker_events/icons/event.svg") else null
+		chip.tooltip_text = "%s\n%d page(s)" % [event.scene_file_path.get_file(), event.pages.size()]
+		chip.button_pressed = event == _event and is_instance_valid(_event)
+		chip.pressed.connect(_open_event_chip.bind(event))
+		_browser_row.add_child(chip)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_browser_row.add_child(spacer)
+	var refresh := METheme.icon_button("↻ Refresh", "Re-scan the scene for MEEvent nodes", _rebuild_browser)
+	refresh.text = "↻"
+	_browser_row.add_child(refresh)
+
+
+func _scan_scene_events() -> Array:
+	var out: Array = []
+	var root := EditorInterface.get_edited_scene_root()
+	if root == null:
+		return out
+	_collect_events(root, out)
+	return out
+
+
+func _collect_events(node: Node, out: Array) -> void:
+	if node is MEEvent:
+		out.append(node)
+	for child in node.get_children():
+		_collect_events(child, out)
+
+
+func _open_event_chip(event: MEEvent) -> void:
+	_event = event
+	_page_index = 0 if event.pages.size() > 0 else -1
+	_rebuild_all()
+	_rebuild_browser()
+
+
+func _find_panel() -> MEEditorPanel:
+	var parent := get_parent()
+	while parent != null and not (parent is MEEditorPanel):
+		parent = parent.get_parent()
+	return parent as MEEditorPanel
 
 
 # ========================================================================
 # MODE / DATA SOURCES
 # ========================================================================
 
-func _set_mode(mode: int) -> void:
-	if _mode != mode:
-		_mode = mode
-		if _mode == Mode.COMMON:
-			_load_common_events()
-	_event_ui.visible = _mode == Mode.EVENT
-	_common_ui.visible = _mode == Mode.COMMON
-	_rebuild_all()
-
-
 func _load_common_events() -> void:
 	_common_events = MEEditorUtil.ensure_common_events_file()
 	_common_index = clampi(_common_index, -1, _common_events.events.size() - 1)
+	if _common_index == -1 and _common_events.events.size() > 0:
+		_common_index = 0
 	_rebuild_all()
 
 
 func _current_page() -> MEEventPage:
-	if _mode != Mode.EVENT or _event == null:
+	if _mode != Mode.EVENT or _event == null or not is_instance_valid(_event):
 		return null
 	if _page_index < 0 or _page_index >= _event.pages.size():
 		return null
@@ -387,7 +460,6 @@ func _rebuild_all() -> void:
 	if _rebuilding:
 		return
 	_rebuilding = true
-	_rebuild_target_label()
 	_rebuild_pages()
 	_rebuild_conditions()
 	_rebuild_on_finish()
@@ -397,34 +469,13 @@ func _rebuild_all() -> void:
 	_condition_params.edit(null)
 	_selected_ref = {}
 	_selected_condition_index = -1
+	_update_status_bar()
 	_rebuilding = false
 
 
-func _rebuild_target_label() -> void:
-	if _mode == Mode.EVENT:
-		if _event == null or not is_instance_valid(_event):
-			_target_label.text = "Select an MEEvent node to edit it."
-			_target_label.modulate = Color(1, 1, 1, 0.7)
-			return
-		var scene_name := ""
-		if _event.get_tree() != null and _event.get_tree().edited_scene_root != null:
-			scene_name = _event.get_tree().edited_scene_root.scene_file_path.get_file()
-		var shapes := 0
-		for child in _event.get_children():
-			if child is CollisionShape2D:
-				shapes += 1
-		_target_label.text = "Editing: %s%s" % [_event.name, "  (%s)" % scene_name if scene_name != "" else ""]
-		if shapes == 0:
-			_target_label.text += "   ⚠ add a CollisionShape2D child so triggers work"
-			_target_label.modulate = Color("ffd97d")
-		else:
-			_target_label.modulate = Color(1, 1, 1, 1)
-	else:
-		_target_label.text = "Common events: %s" % MEEditorUtil.DEFAULT_COMMON_PATH
-		_target_label.modulate = Color(1, 1, 1, 0.7)
-
-
 func _rebuild_pages() -> void:
+	if _mode != Mode.EVENT:
+		return
 	_clear_children(_pages_row)
 	var event := _event
 	if event == null or not is_instance_valid(event):
@@ -440,6 +491,10 @@ func _rebuild_pages() -> void:
 		btn.tooltip_text = "%s — trigger: %s" % [page.page_label(i), page.trigger_name()]
 		btn.button_pressed = i == _page_index
 		btn.custom_minimum_size = Vector2(34, 0)
+		if page.is_automatic():
+			# Automatic pages are the ones that run without player input:
+			# tint them so the priority rule is visible at a glance.
+			btn.modulate = METheme.HIGHLIGHT
 		btn.pressed.connect(func() -> void:
 			_page_index = idx
 			_selected_condition_index = -1
@@ -449,53 +504,57 @@ func _rebuild_pages() -> void:
 
 
 func _rebuild_conditions() -> void:
+	if _mode != Mode.EVENT:
+		return
 	_clear_children(_conditions_list)
 	var page := _current_page()
 	if page == null:
 		var hint := Label.new()
 		hint.text = "Add a page to edit its conditions."
-		hint.modulate = Color(1, 1, 1, 0.5)
+		hint.modulate = Color(1, 1, 1, 0.4)
 		_conditions_list.add_child(hint)
 		return
 	for i in page.conditions.size():
 		var idx := i
 		var condition: MECondition = page.conditions[i]
 		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 2)
 		var btn := Button.new()
 		btn.text = "%d. %s" % [i + 1, condition.summary()]
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.clip_text = true
 		btn.flat = i != _selected_condition_index
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.pressed.connect(func() -> void:
 			_selected_condition_index = idx
 			_condition_params.edit(condition)
 			_rebuild_conditions())
 		row.add_child(btn)
-		var del := Button.new()
-		del.text = "×"
-		del.tooltip_text = "Remove condition"
-		del.pressed.connect(func() -> void: _delete_condition(idx))
-		row.add_child(del)
+		row.add_child(METheme.icon_button("×", "Remove condition", _delete_condition.bind(idx)))
 		_conditions_list.add_child(row)
 
 
 func _rebuild_on_finish() -> void:
+	if _mode != Mode.EVENT:
+		return
 	_clear_children(_on_finish_box)
 	var page := _current_page()
 	if page == null:
 		return
 	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 6)
 	row1.add_child(_make_label("Self Switch"))
 	var self_combo := OptionButton.new()
 	for letter in ["None", "A", "B", "C", "D"]:
 		self_combo.add_item(letter)
 	self_combo.selected = ["None", "A", "B", "C", "D"].find(page.on_finish_self_switch)
+	self_combo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	self_combo.item_selected.connect(func(idx: int) -> void:
 		_commit_page_edit("on_finish_self_switch", ["None", "A", "B", "C", "D"][idx]))
 	row1.add_child(self_combo)
 	_on_finish_box.add_child(row1)
 	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 6)
 	row2.add_child(_make_label("Switch"))
 	var switch_edit := LineEdit.new()
 	switch_edit.text = page.on_finish_switch
@@ -506,25 +565,14 @@ func _rebuild_on_finish() -> void:
 		if t != "":
 			MEEditorUtil.ensure_global_switch(t))
 	row2.add_child(switch_edit)
-	_on_finish_box.add_child(row2)
-	var row3 := HBoxContainer.new()
-	row3.add_child(_make_label("Value"))
 	var mode_combo := OptionButton.new()
 	for mode in ["ON", "OFF", "Toggle"]:
 		mode_combo.add_item(mode)
 	mode_combo.selected = ["ON", "OFF", "Toggle"].find(page.on_finish_switch_mode)
 	mode_combo.item_selected.connect(func(idx: int) -> void:
 		_commit_page_edit("on_finish_switch_mode", ["ON", "OFF", "Toggle"][idx]))
-	row3.add_child(mode_combo)
-	row3.add_child(_make_label("  Trigger:"))
-	var trigger_combo := OptionButton.new()
-	for t in MEEventPage.TRIGGER_NAMES.values():
-		trigger_combo.add_item(t)
-	trigger_combo.selected = page.trigger
-	trigger_combo.item_selected.connect(func(idx: int) -> void:
-		_commit_page_edit("trigger", idx))
-	row3.add_child(trigger_combo)
-	_on_finish_box.add_child(row3)
+	row2.add_child(mode_combo)
+	_on_finish_box.add_child(row2)
 
 
 func _rebuild_common_list() -> void:
@@ -533,14 +581,20 @@ func _rebuild_common_list() -> void:
 	_common_list.clear()
 	if _common_events == null:
 		return
+	var filter := _common_search.text.to_lower()
 	for i in _common_events.events.size():
 		var page := _common_events.events[i]
-		_common_list.add_item(page.page_label(i) if page != null else "(empty)")
-		_common_list.select(i, false) if i == _common_index else null
-	if _current_common() != null:
-		_common_name_edit = null
-	# Name editor lives above the command list label:
-	_common_name_edit = null
+		var label := page.page_label(i) if page != null else "(empty)"
+		if filter != "" and not label.to_lower().contains(filter):
+			continue
+		var idx := _common_list.add_item(label)
+		_common_list.set_item_icon(idx, METheme.category_icon("Logic"))
+		_common_list.set_item_tooltip(idx, "callable via Call Common Event")
+		if i == _common_index:
+			_common_list.select(idx, false)
+	if _current_common() != null and _common_name_edit != null:
+		if not _common_name_edit.has_focus():
+			_common_name_edit.text = _current_common().page_name
 
 
 func _rebuild_commands() -> void:
@@ -548,14 +602,17 @@ func _rebuild_commands() -> void:
 	var page := _active_page()
 	if page == null:
 		var root := _commands_tree.create_item()
-		root.set_text(0, "No page selected.")
+		root.set_text(0, "No page selected — create one on the left.")
 		root.set_selectable(0, false)
-		_commands_label.text = "Event Commands" if _mode == Mode.EVENT else "Common Event Commands"
+		_commands_header.text = "Event Commands" if _mode == Mode.EVENT else "Common Event Commands"
 		return
-	if _mode == Mode.COMMON:
-		_commands_label.text = "Commands of: %s" % _current_common().page_label(_common_index)
+	if _mode == Mode.EVENT:
+		_commands_header.text = "EVENT COMMANDS  ·  page %d  ·  %s" % [_page_index + 1, page.trigger_name()]
+	else:
+		_commands_header.text = "COMMON EVENT COMMANDS  ·  %s" % page.page_label(_common_index)
 	var root := _commands_tree.create_item()
 	_append_command_rows(root, page.commands, page, "commands", 0)
+	_update_status_bar()
 
 
 func _append_command_rows(parent_item: TreeItem, list: Array, owner_res: Resource, prop: String, depth: int) -> void:
@@ -568,23 +625,61 @@ func _append_command_rows(parent_item: TreeItem, list: Array, owner_res: Resourc
 		var is_selected: bool = _selected_ref.get("owner") == owner_res \
 				and _selected_ref.get("prop") == prop \
 				and _selected_ref.get("index") == idx
-		item.set_text(0, "%s◆ %s" % ["    ".repeat(depth + 1), cmd.summary()])
+		item.set_text(0, "%s◆ %s" % ["  ".repeat(depth + 1), cmd.summary()])
 		item.set_tooltip_text(0, cmd.command_name())
 		item.set_metadata(0, {"owner": owner_res, "prop": prop, "index": idx})
+		var script: GDScript = cmd.get_script()
+		if script != null:
+			var category: String = script.category()
+			var icon := METheme.category_icon(category)
+			if icon != null:
+				item.set_icon(0, icon)
+			item.set_icon_modulate(0, METheme.category_color(category))
 		if is_selected:
 			item.select(0)
 		if cmd is MEIfCommand:
 			_append_command_rows(item, cmd.then_commands, cmd, "then_commands", depth + 1)
 			if cmd.else_commands.size() > 0:
 				var else_item := _commands_tree.create_item(parent_item)
-				else_item.set_text(0, "%s◇ Else" % "    ".repeat(depth + 1))
+				else_item.set_text(0, "%s◇ Else" % "  ".repeat(depth + 1))
 				else_item.set_selectable(0, false)
 				else_item.set_custom_color(0, Color(1, 1, 1, 0.45))
 				_append_command_rows(else_item, cmd.else_commands, cmd, "else_commands", depth + 1)
 			var end_item := _commands_tree.create_item(parent_item)
-			end_item.set_text(0, "%s◇ End If" % "    ".repeat(depth + 1))
+			end_item.set_text(0, "%s◇ End If" % "  ".repeat(depth + 1))
 			end_item.set_selectable(0, false)
 			end_item.set_custom_color(0, Color(1, 1, 1, 0.45))
+
+
+func _update_status_bar() -> void:
+	if _mode == Mode.EVENT:
+		if _event == null or not is_instance_valid(_event):
+			_status_target.text = "No event selected."
+			_status_warning.text = ""
+			return
+		var scene_name := ""
+		if _event.get_tree() != null and _event.get_tree().edited_scene_root != null:
+			scene_name = _event.get_tree().edited_scene_root.scene_file_path.get_file()
+		var shapes := 0
+		for child in _event.get_children():
+			if child is CollisionShape2D:
+				shapes += 1
+		_status_target.text = "Editing: %s (%s)  ·  %d page(s)" % [_event.name, scene_name, _event.pages.size()]
+		_status_warning.text = "⚠ add a CollisionShape2D child so triggers work" if shapes == 0 else ""
+	else:
+		var count := _common_events.events.size() if _common_events != null else 0
+		_status_target.text = "Common events · %d shared page(s) · %s" % [count, MEEditorUtil.DEFAULT_COMMON_PATH]
+		_status_warning.text = ""
+
+
+func _on_params_edited_changed(res: Resource) -> void:
+	if res == null:
+		_params_header.text = "Parameters"
+		return
+	var what: String = res.command_name() if res is MECommand else res.condition_name()
+	var category: String = res.get_script().category() if res is MECommand else ""
+	_params_header.text = "PARAMETERS  ·  %s" % what
+	_params_header.modulate = METheme.category_color(category) if category != "" else METheme.ACCENT
 
 
 # ========================================================================
@@ -600,7 +695,7 @@ func _clear_children(node: Node) -> void:
 func _make_label(text: String) -> Label:
 	var label := Label.new()
 	label.text = text
-	label.modulate = Color(1, 1, 1, 0.65)
+	label.modulate = Color(1, 1, 1, 0.6)
 	return label
 
 
@@ -804,6 +899,40 @@ func _on_command_row_selected() -> void:
 	_params.edit(cmd)
 
 
+## Right-click context menu on the command list (same actions as the toolbar).
+func _on_commands_gui_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton) or not event.pressed or event.button_index != MOUSE_BUTTON_RIGHT:
+		return
+	var item := _commands_tree.get_item_at_position(_commands_tree.get_local_mouse_position())
+	if item == null:
+		return
+	var meta: Dictionary = item.get_metadata(0)
+	if meta.is_empty():
+		return
+	_selected_ref = meta
+	var cmd: MECommand = _selected_command()
+	_params.edit(cmd)
+	if _context_menu == null:
+		_context_menu = PopupMenu.new()
+		_context_menu.add_item("Insert command…", 0)
+		_context_menu.add_item("Duplicate", 1)
+		_context_menu.add_item("Delete", 2)
+		_context_menu.add_item("Move up", 3)
+		_context_menu.add_item("Move down", 4)
+		_context_menu.index_pressed.connect(_on_context_action)
+		add_child(_context_menu)
+	_context_menu.popup_on_parent(Rect2(get_global_mouse_position(), Vector2.ZERO))
+
+
+func _on_context_action(index: int) -> void:
+	match index:
+		0: _open_command_picker()
+		1: _duplicate_command()
+		2: _delete_command()
+		3: _move_command(-1)
+		4: _move_command(1)
+
+
 func _duplicate_command() -> void:
 	var cmd := _selected_command()
 	if cmd == null:
@@ -859,21 +988,63 @@ func _on_timeline_saved(_path: String) -> void:
 # ========================================================================
 
 func _on_common_selected(index: int) -> void:
-	_common_index = index
+	_common_index = _resolve_visible_index(index)
 	_selected_ref = {}
 	_rebuild_commands()
+	_rebuild_common_list()
 	_params.edit(null)
+	_update_status_bar()
+
+
+## Maps an ItemList row (filtered view) back to the events array index.
+func _resolve_visible_index(row: int) -> int:
+	var filter := _common_search.text.to_lower()
+	if filter == "":
+		return row
+	var seen := -1
+	for i in _common_events.events.size():
+		var page := _common_events.events[i]
+		var label := page.page_label(i) if page != null else "(empty)"
+		if not label.to_lower().contains(filter):
+			continue
+		seen += 1
+		if seen == row:
+			return i
+	return _common_index
+
+
+func _on_common_renamed(text: String) -> void:
+	var page := _current_common()
+	if page == null or _common_events == null:
+		return
+	_commit_property(page, "page_name", text, "MakerEvents: rename common event")
+	MEEditorUtil.save_resource(_common_events)
+	_rebuild_commands()
 
 
 func _add_common() -> void:
 	if _common_events == null:
 		return
 	var page := MEEventPage.new()
-	page.page_name = "Common %d" % (_common_events.events.size() + 1)
+	page.page_name = "common_%02d" % (_common_events.events.size() + 1)
 	var new_events := _common_events.events.duplicate(true)
 	new_events.append(page)
 	_commit_property(_common_events, "events", new_events, "MakerEvents: add common event")
 	_common_index = new_events.size() - 1
+	MEEditorUtil.save_resource(_common_events)
+	_rebuild_all()
+
+
+func _duplicate_common() -> void:
+	var page := _current_common()
+	if page == null or _common_events == null:
+		return
+	var copy: MEEventPage = page.duplicate(true)
+	copy.page_name = page.page_name + "_copy"
+	var new_events := _common_events.events.duplicate(true)
+	new_events.insert(_common_index + 1, copy)
+	_commit_property(_common_events, "events", new_events, "MakerEvents: duplicate common event")
+	_common_index = _common_index + 1
 	MEEditorUtil.save_resource(_common_events)
 	_rebuild_all()
 
@@ -907,14 +1078,6 @@ func _move_common(direction: int) -> void:
 	_rebuild_all()
 
 
-# ========================================================================
-# MISC
-# ========================================================================
-
-func _open_globals_editor() -> void:
-	var editor := MEGlobalsEditor.new()
-	add_child(editor)
-	editor.open_editor()
-	editor.visibility_changed.connect(func() -> void:
-		if not editor.visible:
-			editor.queue_free())
+func _reload_common() -> void:
+	MEEditorUtil.load_common_events()
+	_load_common_events()

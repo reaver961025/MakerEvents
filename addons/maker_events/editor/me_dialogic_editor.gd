@@ -1,7 +1,7 @@
 @tool
 class_name MEDialogicTimelineEditor
 extends VBoxContainer
-## Embedded Dialogic 2 timeline editor inside the MakerEvents dock.
+## Embedded Dialogic 2 timeline editor inside the MakerEvents section.
 ##
 ## Edits the *actual* `.dtl` file in the project — no copies, no proprietary
 ## format. Round-trips with Dialogic's own editor. Character names are
@@ -22,7 +22,7 @@ var _dirty := false
 var _updating := false
 
 ## Suggested file name when creating a brand new timeline (usually derived
-## from the event/page name by the dock).
+## from the event/page name by the event editor).
 var timeline_name_hint: String = ""
 
 # Editor accent colors (adapted to dark/light by the editor theme below).

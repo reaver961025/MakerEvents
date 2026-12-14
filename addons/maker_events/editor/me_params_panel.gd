@@ -15,6 +15,9 @@ extends ScrollContainer
 ## - MEShowTimelineCommand    -> delegates to the integrated Dialogic editor
 
 signal value_changed
+## Emitted whenever a different resource starts being edited (so hosts can
+## update their "Parameters · <command>" headers).
+signal edited_changed(edited: Resource)
 
 const DIALOGIC_COMMAND_PATH := "res://addons/maker_events/resources/commands/me_show_timeline_command.gd"
 
@@ -23,15 +26,18 @@ var _grid: GridContainer
 var _form: VBoxContainer
 var _updating := false
 
-## First-edit snapshots per property, taken by the dock to build undoable
+## First-edit snapshots per property, taken by the editor to build undoable
 ## actions (see take_property_snapshot()).
 var _old_cache: Dictionary = {}
 
-## When editing a timeline command, the dock injects its Dialogic editor here.
+## When editing a timeline command, the editor injects its Dialogic editor here.
 var dialogic_editor: Control = null
 
 ## For nice "New timeline" names.
 var timeline_name_hint: String = ""
+
+## Shown when nothing is edited (hosts customize it per context).
+var empty_hint: String = "Select a command to edit it."
 
 
 func _init() -> void:
@@ -42,13 +48,16 @@ func _init() -> void:
 
 
 func edit(res: Resource) -> void:
+	var changed := res != _edited
 	_edited = res
 	_old_cache.clear()
 	_rebuild()
+	if changed:
+		edited_changed.emit(_edited)
 
 
 ## Returns {prop: first_value_before_edits} for every property touched since
-## the last call, so the dock can wrap edits into one merged undo step.
+## the last call, so the editor can wrap edits into one merged undo step.
 func take_property_snapshot() -> Dictionary:
 	if _old_cache.is_empty():
 		return {}
@@ -71,7 +80,7 @@ func _rebuild() -> void:
 		dialogic_editor.visible = false
 	if _edited == null:
 		var hint := Label.new()
-		hint.text = "Select a command to edit it."
+		hint.text = empty_hint
 		hint.modulate = Color(1, 1, 1, 0.55)
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL

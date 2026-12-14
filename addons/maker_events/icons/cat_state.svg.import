@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bs6bslnqian5"
-path="res://.godot/imported/01_dock_event.png-44bd66a84df2f445dab62d5addc9bfe1.ctex"
+uid="uid://cl2rvgtxe1r52"
+path="res://.godot/imported/cat_state.svg-8255f65193edc8e8dc20dd797cde4961.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://docs/images/01_dock_event.png"
-dest_files=["res://.godot/imported/01_dock_event.png-44bd66a84df2f445dab62d5addc9bfe1.ctex"]
+source_file="res://addons/maker_events/icons/cat_state.svg"
+dest_files=["res://.godot/imported/cat_state.svg-8255f65193edc8e8dc20dd797cde4961.ctex"]
 
 [params]
 
@@ -38,3 +38,6 @@ process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
 detect_3d/compress_to=1
+svg/scale=1.0
+editor/scale_with_editor_scale=false
+editor/convert_colors_with_editor_theme=false

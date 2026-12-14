@@ -21,24 +21,32 @@ MakerEvents lleva el sistema de eventos clásico de RPG Maker MV a Godot: evento
 con **páginas**, **condiciones**, **interruptores locales y globales**,
 **variables** y una lista de comandos que se edita desde una interfaz propia
 dentro del editor de Godot, con la misma filosofía que la ventana de eventos de
-RPG Maker MV.
+RPG Maker MV. Y como Dialogic 2, **todo vive en su propia sección**: una
+pestaña dedicada en el panel inferior del editor, con tema visual propio.
 
 ### Cómo se ve en el editor
 
 | | |
 |---|---|
-| ![Editor dock](docs/images/01_dock_event.png) | |
-| **Dock del editor**: páginas numeradas (regla de prioridad de MV), condiciones de página, lista de comandos ◆ con bloques If/Else y formulario de parámetros. | |
+| ![Event editor](docs/images/01_event_editor.png) | |
+| **Sección "MakerEvents"** (panel inferior, estilo Dialogic 2): cabecera con tema propio, pestañas, navegador de eventos de la escena, páginas numeradas (regla de prioridad de MV), condiciones, lista de comandos ◆ con iconos por categoría y formulario de parámetros. | |
 | ![Command picker](docs/images/02_command_picker.png) | ![Dialogic editor](docs/images/03_dialogic_editor.png) |
-| **Selector de comandos** agrupado por categorías (Mensaje, Lógica, Estado, Audio, Movimiento, Escena, Avanzado) y con buscador. | **Editor de timelines Dialogic 2 integrado**: editas el `.dtl` real de tu proyecto dentro del dock, con resaltado de sintaxis, autocompletado de personajes e inserción rápida de eventos. |
-| ![Globals database](docs/images/04_globals_database.png) | |
-| **Base de datos de interruptores y variables globales** del proyecto (el equivalente a Sistema > Interruptores/Variables de MV). | |
+| **Selector de comandos** agrupado por categorías (Mensaje, Lógica, Estado, Audio, Movimiento, Escena, Avanzado), con buscador e iconos de color. | **Editor de timelines Dialogic 2 integrado**: editas el `.dtl` real de tu proyecto dentro de la sección, con autocompletado de personajes, inserción rápida de eventos y estado de guardado. |
+| ![Common events](docs/images/04_common_events.png) | ![Globals database](docs/images/05_globals_database.png) |
+| **Eventos comunes** con buscador, renombrado y la misma maquinaria de comandos. | **Base de datos de interruptores y variables globales** con búsqueda y numeración (el equivalente a Sistema > Interruptores/Variables de MV). |
+| ![Settings](docs/images/06_settings.png) | |
+| **Pestaña Settings**: ajustes del plugin, estado de la integración con Dialogic y enlaces. | |
 
 ### Características
 
-- **Interfaz estilo RPG Maker MV**: dock con páginas numeradas, condiciones de
-  página, lista de comandos con sangría automática para bloques If/Else,
-  selector de comandos por categorías y base de datos de switches/variables.
+- **Sección de editor propia (estilo Dialogic 2)**: todo el plugin vive en una
+  pestaña dedicada del panel inferior — Event Editor, Common Events,
+  Switches & Variables y Settings — con tema propio, navegador de eventos de
+  la escena, lista de comandos con iconos por categoría, menú contextual y
+  barra de estado.
+- **Edición estilo RPG Maker MV**: páginas numeradas, condiciones de página,
+  lista de comandos con sangría automática para bloques If/Else y selector de
+  comandos por categorías.
 - **100 % recursos de Godot**: cada página (`MEEventPage`), condición
   (`MECondition`) y comando (`MECommand`) es un `Resource` → se guarda dentro de
   tu `.tscn` o en `.tres` compartidos, versionable con git y serializable.
@@ -61,7 +69,8 @@ RPG Maker MV.
 1. Copia la carpeta `addons/maker_events` a tu proyecto (o clona este repo,
    que ya es un proyecto de Godot de ejemplo).
 2. Activa **MakerEvents** en *Project Settings → Plugins*.
-   - El plugin registra el autoload `MakerEvents`, el nodo **MEEvent** y el dock del editor.
+   - El plugin registra el autoload `MakerEvents`, el nodo **MEEvent** y la
+     sección **MakerEvents** del editor (panel inferior).
 3. (Opcional) Instala [Dialogic 2](https://github.com/dialogic-godot/dialogic) para los diálogos.
 
 ### Inicio rápido
@@ -69,7 +78,8 @@ RPG Maker MV.
 1. Añade un nodo **MEEvent** a tu escena y dale un `CollisionShape2D`.
 2. Pon tu jugador en el grupo `player` y añade la acción de input
    `interact` (configurable en *Project Settings → MakerEvents*).
-3. Abre el dock **MakerEvents** (o pulsa *Open in MakerEvents Editor* en el inspector del evento).
+3. Abre la sección **MakerEvents** (pestaña del panel inferior, junto a
+   *Output/Debugger*; o pulsa *Open in MakerEvents Editor* en el inspector del evento).
 4. Crea páginas, asigna condiciones (switch, self switch A–D, variable,
    método propio) y compón la lista de comandos con el selector.
 5. Ejecuta la escena e interactúa.
@@ -108,7 +118,7 @@ lo que necesites — incluso ser asíncronos.
 
 ### Escribir diálogos con Dialogic 2 desde el addon
 
-1. Añade un comando **Show Timeline** en el dock.
+1. Añade un comando **Show Timeline** en la pestaña *Event Editor*.
 2. En *Parameters* escribe el timeline en el editor integrado (o pulsa un
    botón de inserción: Join, If, Choice, Jump, Signal, Wait…).
 3. Pulsa **Save timeline**: se crea `res://dialogic/timelines/<nombre>.dtl`
@@ -191,24 +201,31 @@ godot --headless --path . res://tests/runtime_test.tscn
 MakerEvents brings the classic RPG Maker MV event system to Godot: events with
 **pages**, **conditions**, **local & global switches**, **variables** and a
 command list edited from a custom interface inside the Godot editor, following
-the same philosophy as RPG Maker MV's event window.
+the same philosophy as RPG Maker MV's event window. And like Dialogic 2,
+**everything lives in its own section**: a dedicated tab in the editor's
+bottom panel, with its own theme.
 
 ### What it looks like
 
 | | |
 |---|---|
-| ![Editor dock](docs/images/01_dock_event.png) | |
-| **Editor dock**: numbered pages (MV priority rule), page conditions, ◆ command list with If/Else blocks and a parameter form. | |
+| ![Event editor](docs/images/01_event_editor.png) | |
+| **The "MakerEvents" section** (bottom panel, Dialogic 2 style): themed header, tabs, an in-scene event browser, numbered pages (MV priority rule), conditions, a ◆ command list with per-category icons and a parameter form. | |
 | ![Command picker](docs/images/02_command_picker.png) | ![Dialogic editor](docs/images/03_dialogic_editor.png) |
-| **Command picker** grouped by category (Message, Logic, State, Audio, Movement, Scene, Advanced) with search. | **Integrated Dialogic 2 timeline editor**: edit your project's real `.dtl` inside the dock, with syntax highlighting, character autocompletion and quick-insert buttons. |
-| ![Globals database](docs/images/04_globals_database.png) | |
-| **Project-wide switches & variables database** (the equivalent of MV's System → Switches/Variables). | |
+| **Command picker** grouped by category (Message, Logic, State, Audio, Movement, Scene, Advanced) with search and colored icons. | **Integrated Dialogic 2 timeline editor**: edit your project's real `.dtl` inside the section, with character autocompletion, quick-insert buttons and save state. |
+| ![Common events](docs/images/04_common_events.png) | ![Globals database](docs/images/05_globals_database.png) |
+| **Common events** with search, renaming and the same command machinery. | **Project-wide switches & variables database** with search and numbering (the equivalent of MV's System → Switches/Variables). |
+| ![Settings](docs/images/06_settings.png) | |
+| **Settings tab**: plugin settings, Dialogic integration status and links. | |
 
 ### Features
 
-- **RPG Maker MV–style UI**: docked editor with numbered pages, page
-  conditions, auto-indented command list, categorized command picker and a
-  global switches/variables database.
+- **A dedicated editor section (Dialogic 2 style)**: the whole plugin lives in
+  one bottom-panel tab — Event Editor, Common Events, Switches & Variables and
+  Settings — with its own theme, an in-scene event browser, a command list
+  with per-category icons, a context menu and a status bar.
+- **RPG Maker MV–style editing**: numbered pages, page conditions, an
+  auto-indented command list and a categorized command picker.
 - **100 % Godot Resources**: every page (`MEEventPage`), condition
   (`MECondition`) and command (`MECommand`) is a `Resource` → stored in your
   `.tscn` or shared `.tres` files, git-friendly and serializable.
@@ -232,7 +249,7 @@ the same philosophy as RPG Maker MV's event window.
    already a working Godot demo project).
 2. Enable **MakerEvents** in *Project Settings → Plugins*.
    - The plugin registers the `MakerEvents` autoload, the **MEEvent** node and
-     the editor dock.
+     the **MakerEvents** editor section (bottom panel).
 3. (Optional) Install [Dialogic 2](https://github.com/dialogic-godot/dialogic) for dialogue.
 
 ### Quick start
@@ -240,8 +257,9 @@ the same philosophy as RPG Maker MV's event window.
 1. Add an **MEEvent** node to your scene and give it a `CollisionShape2D`.
 2. Put your player in the `player` group and add the `interact` input action
    (configurable in *Project Settings → MakerEvents*).
-3. Open the **MakerEvents** dock (or click *Open in MakerEvents Editor* in the
-   event's inspector).
+3. Open the **MakerEvents** section (a bottom-panel tab next to
+   *Output/Debugger*; or click *Open in MakerEvents Editor* in the event's
+   inspector).
 4. Create pages, assign conditions (switch, self switch A–D, variable, your
    own method) and build the command list with the picker.
 5. Run the scene and interact.
@@ -280,7 +298,7 @@ Your own methods also receive the context (`ctx.event`, `ctx.page`,
 
 ### Writing Dialogic 2 dialogue from the addon
 
-1. Add a **Show Timeline** command in the dock.
+1. Add a **Show Timeline** command in the *Event Editor* tab.
 2. Write the timeline in the integrated editor under *Parameters* (or use the
    quick-insert buttons: Join, If, Choice, Jump, Signal, Wait…).
 3. Hit **Save timeline**: a real `res://dialogic/timelines/<name>.dtl` is

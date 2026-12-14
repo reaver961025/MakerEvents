@@ -13,10 +13,10 @@ var _filtered_classes: Array = []
 
 
 func _init() -> void:
-	title = "Insert Command"
+	title = "Insert Command  ·  MakerEvents"
 	ok_button_text = "Insert"
 	get_ok_button().disabled = true
-	min_size = Vector2(420, 480)
+	min_size = Vector2(460, 540)
 
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
@@ -92,11 +92,19 @@ func _fill_tree() -> void:
 		if entry["category"] != current_category or category_item == null:
 			current_category = entry["category"]
 			category_item = _tree.create_item(root)
-			category_item.set_text(0, current_category)
+			category_item.set_text(0, current_category.to_upper())
 			category_item.set_selectable(0, false)
-			category_item.set_custom_color(0, Color(1, 1, 1, 0.55))
+			category_item.set_custom_color(0, METheme.category_color(current_category))
+			var cat_icon := METheme.category_icon(current_category)
+			if cat_icon != null:
+				category_item.set_icon(0, cat_icon)
+				category_item.set_icon_modulate(0, METheme.category_color(current_category))
 		var item := _tree.create_item(category_item)
 		item.set_text(0, entry["name"])
+		var icon := METheme.category_icon(entry["category"])
+		if icon != null:
+			item.set_icon(0, icon)
+			item.set_icon_modulate(0, METheme.category_color(entry["category"]))
 		item.set_metadata(0, entry)
 		_filtered_classes.append(entry)
 	get_ok_button().disabled = true

@@ -3,18 +3,18 @@ class_name MEScreenshotHook
 extends RefCounted
 ## Documentation screenshot automation (developer utility).
 ##
-## When the editor starts with `ME_SHOTS=1`, this hook drives the dock
-## through its main views and saves real editor screenshots:
+## When the editor starts with `ME_SHOTS=1`, this hook drives the MakerEvents
+## section through its tabs and saves real editor screenshots:
 ##
 ##   ME_SHOTS=1 ME_SHOTS_DIR=/tmp/shots ME_SHOTS_SCENE=res://examples/main.tscn \
 ##   godot --path . --editor
 ##
-## Views captured: 01_dock_event, 02_command_picker, 03_dialogic_editor,
-## 04_globals_database.
+## Views captured: 01_event_editor, 02_command_picker, 03_dialogic_editor,
+## 04_common_events, 05_globals_database, 06_settings.
 
-static func run(plugin: EditorPlugin, dock: MEEventDock) -> void:
+static func run(plugin: EditorPlugin, panel: MEEditorPanel) -> void:
 	var dir := OS.get_environment("ME_SHOTS_DIR")
-	if dir == "" or dock == null:
+	if dir == "" or panel == null:
 		return
 	DirAccess.make_dir_recursive_absolute(dir)
 	await plugin.get_tree().create_timer(2.0).timeout
@@ -44,59 +44,70 @@ static func run(plugin: EditorPlugin, dock: MEEventDock) -> void:
 		plugin.get_tree().quit(1)
 		return
 	printerr("ME_SHOTS: event found: " + str(event))
-	dock.open_event(event)
-	# The dock shares a dock-slot TabContainer with the Inspector; bring our
-	# tab forward (walk up: docks may be wrapped in containers).
-	var parent := dock.get_parent()
-	while parent != null and not (parent is TabContainer):
-		parent = parent.get_parent()
-	if parent is TabContainer:
-		var tabs: TabContainer = parent
-		for i in tabs.get_tab_count():
-			var tab_control := tabs.get_tab_control(i)
-			if tab_control == dock or tab_control.is_ancestor_of(dock):
-				tabs.current_tab = i
-				break
-	printerr("ME_SHOTS: event opened in dock")
-	# Select the first command so the Parameters panel shows real content.
-	var tree_root := dock._commands_tree.get_root()
+
+	# The editor restores its saved window size during boot — re-assert the
+	# full-screen size now that booting is done (second of the "twice").
+	DisplayServer.window_set_size(Vector2i(1920, 1080))
+	DisplayServer.window_set_position(Vector2i(0, 0))
+	await plugin.get_tree().process_frame
+	await plugin.get_tree().process_frame
+	DisplayServer.window_set_size(Vector2i(1920, 1080))
+	DisplayServer.window_set_position(Vector2i(0, 0))
+
+	# --- 01: Event Editor tab ---
+	panel.open_tab(MEEditorPanel.TAB_EVENT)
+	panel.open_event(event)
+	plugin.make_bottom_panel_item_visible(panel)
+	var editor: MEEventEditor = panel._event_editor
+	var tree_root: TreeItem = editor._commands_tree.get_root()
 	if tree_root != null and tree_root.get_child_count() > 0:
 		tree_root.get_child(0).select(0)
 	for i in 8:
 		await plugin.get_tree().process_frame
 		printerr("ME_SHOTS: frame %d alive" % i)
 	await plugin.get_tree().create_timer(1.0).timeout
-	await _shot(dock, dir, "01_dock_event")
+	await _shot(dir, "01_event_editor")
 	printerr("ME_SHOTS: shot 1 done")
-	# Command picker popup.
-	dock._open_command_picker()
+
+	# --- 02: Command picker popup ---
+	editor._open_command_picker()
 	await plugin.get_tree().create_timer(0.6).timeout
-	await _shot(dock, dir, "02_command_picker")
-	dock._picker.hide()
+	await _shot(dir, "02_command_picker")
+	editor._picker.hide()
 	printerr("ME_SHOTS: shot 2 done")
 
-	# Timeline command selected → integrated Dialogic editor.
-	var row := _find_command_row(dock._commands_tree, MEShowTimelineCommand)
+	# --- 03: Integrated Dialogic timeline editor ---
+	var row := _find_command_row(editor._commands_tree, MEShowTimelineCommand)
 	if row != null:
 		row.select(0)
 		await plugin.get_tree().create_timer(0.8).timeout
-		await _shot(dock, dir, "03_dialogic_editor")
+		await _shot(dir, "03_dialogic_editor")
 	printerr("ME_SHOTS: shot 3 done")
 
-	# Globals database dialog.
-	dock._open_globals_editor()
-	await plugin.get_tree().create_timer(0.6).timeout
-	await _shot(dock, dir, "04_globals_database")
-	for child in dock.get_children():
-		if child is MEGlobalsEditor:
-			child.hide()
+	# --- 04: Common Events tab ---
+	panel.open_tab(MEEditorPanel.TAB_COMMON)
+	await plugin.get_tree().create_timer(0.8).timeout
+	await _shot(dir, "04_common_events")
 	printerr("ME_SHOTS: shot 4 done")
+
+	# --- 05: Switches & Variables tab ---
+	panel.open_tab(MEEditorPanel.TAB_GLOBALS)
+	await plugin.get_tree().create_timer(0.8).timeout
+	await _shot(dir, "05_globals_database")
+	printerr("ME_SHOTS: shot 5 done")
+
+	# --- 06: Settings tab ---
+	panel.open_tab(MEEditorPanel.TAB_SETTINGS)
+	await plugin.get_tree().create_timer(0.8).timeout
+	await _shot(dir, "06_settings")
+	panel.open_tab(MEEditorPanel.TAB_EVENT)
+	printerr("ME_SHOTS: shot 6 done")
 
 	printerr("ME_SHOTS: saved to " + dir)
 	plugin.get_tree().quit(0)
 
 
-static func _shot(_dock: Control, dir: String, shot_name: String) -> void:
+static func _shot(dir: String, shot_name: String) -> void:
 	# ffmpeg x11grab: robust under Xvfb (Godot's GL readback can stall there).
 	# The editor window is maximized, so a full-screen frame is the whole UI.
 	var out := dir.path_join(shot_name + ".png")

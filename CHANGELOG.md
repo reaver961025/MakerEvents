@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.1.0 — 2026-12-14
+
+The editor moves out of a side dock into **its own dedicated section**, in the
+spirit of Dialogic 2: a full bottom-panel editor with its own theme, tabs and
+status bar.
+
+- **Editor section (bottom panel)**: a themed "MakerEvents" tab next to
+  Output/Debugger replaces the right-side dock. Everything the plugin offers
+  now lives in one place:
+  - **Event Editor** — in-scene event browser (chips for every `MEEvent` in
+    the edited scene), numbered MV pages with trigger + Through, conditions,
+    auto-indented command list with per-category icons and colors, right-click
+    context menu, parameter forms and the integrated Dialogic timeline editor.
+  - **Common Events** — searchable list, duplicate/move/reload and inline
+    renaming (new), same command machinery.
+  - **Switches & Variables** — the global database as a searchable, numbered
+    tab with debounced autosave (replaces the floating dialog).
+  - **Settings** — plugin project settings, Dialogic integration status
+    (timelines/characters/databases) and links, all in one view.
+- **Theme** (`me_theme.gd`): accent palette derived from the plugin icon,
+  styled header/panel/section/status variations, shared section headers and
+  icon buttons, friendly empty states.
+- **Command picker**: category-colored icons and bigger layout.
+- **Editor quality of life**: "Follow selection" moved to the section header,
+  tool menu entries ("Open Editor", "Switches & Variables…") raise the section,
+  the inspector button now opens and raises it, contextual empty-state hints,
+  automatic pages tinted in the page row.
+- **Internals**: `me_dock.gd` → `me_event_editor.gd` (mode-based view),
+  `me_globals_editor.gd` → `me_globals_tab.gd`; new `me_editor_panel.gd`,
+  `me_settings_tab.gd`, `me_theme.gd`; screenshot automation rewritten for the
+  six section views.
+
 ## 1.0.0 — 2026-12-13
 
 First release.

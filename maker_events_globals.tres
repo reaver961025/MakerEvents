@@ -5,4 +5,4 @@
 [resource]
 script = ExtResource("1_i0rff")
 switches = PackedStringArray("met_elder", "gate_open")
-variables = PackedStringArray()
+variables = PackedStringArray("gems")

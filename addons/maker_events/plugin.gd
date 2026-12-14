@@ -5,19 +5,21 @@ extends EditorPlugin
 ## Registers:
 ## - the `MakerEvents` autoload (runtime state + interpreter)
 ## - the `MEEvent` custom node type
-## - the RPG Maker MV style dock (pages, conditions, commands, Dialogic editor)
+## - the MakerEvents section: a full bottom-panel editor (Dialogic 2 style)
+##   with tabs for the event editor, common events, the switches/variables
+##   database and settings
 ## - the inspector button on MEEvent nodes
 ## - the MakerEvents project settings
-## - tool menu entries (switches & variables database, common events)
+## - tool menu entries (open the section, switches & variables database)
 
 const ADDON_DIR := "res://addons/maker_events"
 const RUNTIME_PATH := ADDON_DIR + "/runtime/maker_runtime.gd"
 const EVENT_SCRIPT_PATH := ADDON_DIR + "/runtime/maker_event.gd"
 const EVENT_ICON_PATH := ADDON_DIR + "/icons/event.svg"
 
-var _dock: MEEventDock
+var _panel: MEEditorPanel
 var _inspector: MEInspectorPlugin
-var _globals_editor: MEGlobalsEditor
+var _open_menu_item: String = ""
 var _globals_menu_item: String = ""
 
 
@@ -39,11 +41,11 @@ func _enter_tree() -> void:
 	var icon := load(EVENT_ICON_PATH) if ResourceLoader.exists(EVENT_ICON_PATH) else null
 	add_custom_type("MEEvent", "Area2D", event_script, icon)
 
-	# The MV style editor dock.
-	_dock = MEEventDock.new()
-	_dock.undo = get_undo_redo()
-	_dock.editor_plugin = self
-	add_control_to_dock(DOCK_SLOT_RIGHT_UL, _dock)
+	# The MakerEvents section: a dedicated, themed bottom panel editor
+	# (Dialogic 2 style) instead of a dock — everything lives in one place.
+	_panel = MEEditorPanel.new()
+	_panel.setup(get_undo_redo(), self)
+	add_control_to_bottom_panel(_panel, "MakerEvents")
 
 	# The inspector button.
 	_inspector = MEInspectorPlugin.new()
@@ -51,6 +53,8 @@ func _enter_tree() -> void:
 	add_inspector_plugin(_inspector)
 
 	# Tool menu.
+	_open_menu_item = "MakerEvents: Open Editor"
+	add_tool_menu_item(_open_menu_item, _open_editor)
 	_globals_menu_item = "MakerEvents: Switches & Variables…"
 	add_tool_menu_item(_globals_menu_item, _open_globals)
 
@@ -58,23 +62,23 @@ func _enter_tree() -> void:
 	if OS.get_environment("ME_SHOTS") != "":
 		var hook := load(ADDON_DIR + "/editor/me_screenshot_hook.gd")
 		if hook != null:
-			hook.run(self, _dock)
+			hook.run(self, _panel)
 
 
 func _exit_tree() -> void:
+	if _open_menu_item != "":
+		remove_tool_menu_item(_open_menu_item)
+		_open_menu_item = ""
 	if _globals_menu_item != "":
 		remove_tool_menu_item(_globals_menu_item)
 		_globals_menu_item = ""
 	if _inspector != null:
 		remove_inspector_plugin(_inspector)
 		_inspector = null
-	if _dock != null:
-		remove_control_from_docks(_dock)
-		_dock.queue_free()
-		_dock = null
-	if _globals_editor != null:
-		_globals_editor.queue_free()
-		_globals_editor = null
+	if _panel != null:
+		remove_control_from_bottom_panel(_panel)
+		_panel.queue_free()
+		_panel = null
 	remove_custom_type("MEEvent")
 
 
@@ -84,33 +88,36 @@ func _handles(object: Object) -> bool:
 
 func _edit(object: Object) -> void:
 	# Scene selection changed: follow MEEvents while "Follow selection" is on.
-	if object is MEEvent and _dock != null and _dock.wants_auto_follow():
-		_dock.open_event(object)
+	if object is MEEvent and _panel != null and _panel.wants_auto_follow():
+		_panel.open_event(object)
 
 
 func _make_visible(visible: bool) -> void:
-	if not visible and _dock != null:
-		_dock.handle_scene_changed()
+	if not visible and _panel != null:
+		_panel.handle_scene_changed()
 
 
 func _on_open_requested(event: Node) -> void:
 	if event.event_id == "" and not event.scene_file_path.is_empty():
 		var generated := "ev_%08x" % (randi() << 16 | randi() & 0xFFFF)
-		if _dock != null and _dock.undo != null:
-			_dock.undo.create_action("MakerEvents: assign event id")
-			_dock.undo.add_do_property(event, "event_id", generated)
-			_dock.undo.add_undo_property(event, "event_id", event.event_id)
-			_dock.undo.commit_action()
+		if _panel.undo != null:
+			_panel.undo.create_action("MakerEvents: assign event id")
+			_panel.undo.add_do_property(event, "event_id", generated)
+			_panel.undo.add_undo_property(event, "event_id", event.event_id)
+			_panel.undo.commit_action()
 		else:
 			event.event_id = generated
-	_dock.open_event(event)
+	_panel.open_event(event)
+	make_bottom_panel_item_visible(_panel)
+
+
+func _open_editor() -> void:
+	make_bottom_panel_item_visible(_panel)
 
 
 func _open_globals() -> void:
-	if _globals_editor == null:
-		_globals_editor = MEGlobalsEditor.new()
-		EditorInterface.get_base_control().add_child(_globals_editor)
-	_globals_editor.open_editor()
+	_panel.open_tab(MEEditorPanel.TAB_GLOBALS)
+	make_bottom_panel_item_visible(_panel)
 
 
 ## Registers the addon's project settings with sensible defaults and nice
