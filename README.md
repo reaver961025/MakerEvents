@@ -6,12 +6,14 @@
 
 > **RPG Maker MV–style events for Godot 4.7+** — pages, switches, variables and a
 > command list edited from a custom RPG Maker MV interface, with deep
-> **Dialogic 2** integration. 100 % resource-based and plug & play: your game
-> decides *how* every action executes.
+> **Dialogic 2** integration, **Dialogue Manager** support, a built-in
+> dialogue box, ready-made default handlers and an **MCP server** for AI
+> agents. 100 % resource-based and plug & play: your game decides *how*
+> every action executes.
 
 **Español** · [English](#english) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
-License: [MIT](LICENSE) · Works with: Godot **4.7+** (tested on 4.7.2) · Optional: [Dialogic 2](https://github.com/dialogic-godot/dialogic) (2.0-alpha, Godot 4.5+)
+License: [MIT](LICENSE) · Works with: Godot **4.7+** (tested on 4.7.2) · Optional dialogue: [Dialogic 2](https://github.com/dialogic-godot/dialogic) (2.0-alpha, Godot 4.5+) · [Dialogue Manager](https://github.com/nathanhoad/godot_dialogue_manager) (v4) · [MCP para agentes IA](docs/MCP.md)
 
 ---
 
@@ -50,15 +52,31 @@ pestaña dedicada en el panel inferior del editor, con tema visual propio.
 - **100 % recursos de Godot**: cada página (`MEEventPage`), condición
   (`MECondition`) y comando (`MECommand`) es un `Resource` → se guarda dentro de
   tu `.tscn` o en `.tres` compartidos, versionable con git y serializable.
-- **Plug & play de verdad**: el runtime no trae ninguna implementación de
-  gameplay. Tú registras *handlers* y decides cómo se reproduce un sonido, cómo
-  se mueve el jugador o cómo se hace un fundido. Sin handler registrado, el
-  comando se salta con un aviso claro — nunca rompe tu juego.
+- **Funciona ya, y sigue siendo plug & play**: desde la 1.2.0 el runtime trae
+  **handlers por defecto** (`MEDefaultHandlers`) — sonidos, música, movimiento,
+  transfers y efectos de pantalla funcionan sin escribir nada. Cuando tu juego
+  registra su propio handler (`register_handler()`), **el tuyo gana**; desactiva
+  todos los defaults con `MakerEvents.remove_default_handlers()` o el ajuste de
+  proyecto `maker_events/runtime/default_handlers`.
+- **Tres sistemas de diálogo + uno propio**: el comando **Show Timeline**
+  despacha a un *provider*: tu runner custom (`register_dialogue_runner()`) →
+  **Dialogic 2** → **Dialogue Manager** (Nathan Hoad) → **cuadro de texto
+  integrado**. Fija uno en *Project Settings → MakerEvents → dialogue/provider*
+  o déjalo en `auto`. El cuadro integrado lee `.txt` simples con
+  `Personaje: texto`, `[¿Abrirlo?]` y `( Sí ) ( No )` — la opción elegida queda
+  en una variable (`choice` por defecto) y emite `choice_made`.
 - **Integración profunda con Dialogic 2**: escribes timelines Dialogic
   directamente en la interfaz de MakerEvents (edición inline del `.dtl` real,
   autocompletado con los personajes de Dialogic, creación de timelines nuevas),
   arranque vía `Dialogic.start()` con espera de `timeline_ended`, y espejo
   automático de tus switches/variables en Dialogic (`{me_gate_open}`).
+  Con **Dialogue Manager** el runtime se registra como contexto de estado:
+  sus condiciones/mutaciones llaman `MakerEvents.get_switch("…")` directamente.
+- **API para agentes de IA (MCP)**: el addon incluye un **servidor MCP**
+  (`addons/maker_events/api/mcp_server.py`, solo librería estándar) con 16
+  herramientas para que un agente (Claude, Cursor…) inspeccione escenas, cree
+  eventos y eventos comunes, gestione switches/variables, escriba diálogos y
+  valide escenas contra tu proyecto real — véase [docs/MCP.md](docs/MCP.md).
 - **Eventos comunes** compartidos (`MECommonEvents`) y bases de datos globales
   (`MEGlobals`), como el database de MV.
 - **Guardado fácil**: `MakerEvents.save_data()` devuelve un diccionario apto
@@ -86,14 +104,17 @@ pestaña dedicada en el panel inferior del editor, con tema visual propio.
 
 ### El patrón plug & play (para programadores)
 
-Los comandos solo describen *qué* hacer. Tú registras *cómo*:
+Los comandos solo describen *qué* hacer. Desde la 1.2.0, los **handlers por
+defecto** ya lo hacen todo funcionar; el día que quieras tus propias reglas,
+tú registras *cómo* y tu handler reemplaza al default:
 
 ```gdscript
 # Cualquier script de tu juego (por ejemplo un autoload):
 func _ready() -> void:
+    # Esto REEMPLAZA el handler por defecto de play_sound:
     MakerEvents.register_handler("play_sound", _play_sound)
-    MakerEvents.register_handler("move_player", _move_player)
-    MakerEvents.register_handler("transfer_player", _transfer_player)
+    # Restaura el default cuando quieras:
+    # MakerEvents.set_default_handler("play_sound", Callable())
 
 func _play_sound(ctx: MEContext, cmd: MECommand) -> void:
     # Tus reglas: buses, pooling, audio posicional…
@@ -116,7 +137,9 @@ Los métodos que escribas también reciben el contexto (`ctx.event`, `ctx.page`,
 `ctx.player`, estado completo), así que tus comandos `Call Method` pueden hacer
 lo que necesites — incluso ser asíncronos.
 
-### Escribir diálogos con Dialogic 2 desde el addon
+### Escribir diálogos desde el addon
+
+**Con Dialogic 2** (detectado automáticamente):
 
 1. Añade un comando **Show Timeline** en la pestaña *Event Editor*.
 2. En *Parameters* escribe el timeline en el editor integrado (o pulsa un
@@ -136,19 +159,64 @@ else:
 	La puerta está cerrada con llave.
 ```
 
-Sin Dialogic instalado el comando se degrada con elegancia (aviso y salto), o
-usa tu propio runner registrado con `MakerEvents.register_dialogue_runner()`.
+**Con Dialogue Manager** (Nathan Hoad): el comando carga el recurso
+`.dialogue`, lo pasa a su globo (`show_dialogue_balloon`) y espera
+`dialogue_ended`. El runtime se registra como contexto de estado, así que las
+condiciones y mutaciones de tus diálogos pueden hacer:
+
+```
+~ greeting
+- when MakerEvents.get_switch("met_elder") == false
+    Elder: ¿Primera vez por aquí?
+- do MakerEvents.set_switch("met_elder", true)
+Elder: Cuídate por el bosque.
+```
+
+**Sin ningún addon de diálogo**: el **cuadro de texto integrado** lee `.txt`
+sencillos:
+
+```
+Elder: Bienvenido, viajero.
+[¿Quieres abrir el cofre?]
+( Sí ) ( No )
+```
+
+Cada línea espera la acción *interact*; la opción elegida se guarda en la
+variable global `choice` y emite `choice_made(variable, index)` — enlázala con
+un comando **If** para ramificar.
+
+El **badge del editor** ("runs via …") te dice en todo momento qué sistema
+ejecutará el archivo según su extensión (`.dtl` / `.dialogue` / `.txt`) y el
+ajuste del proveedor.
+
+### Agentes de IA (MCP)
+
+MakerEvents incluye un **servidor MCP** para que un agente de IA edite tus
+eventos directamente sobre el proyecto:
+
+```json
+{ "mcpServers": { "makerevents": {
+    "command": "python3",
+    "args": ["/ruta/addons/maker_events/api/mcp_server.py",
+             "--project", "/ruta/tu/proyecto"] } } }
+```
+
+16 herramientas: `get_status`, `list_scenes`, `get_scene`, `list_commands`,
+`list_conditions`, `list_globals`, `upsert_global`, `delete_global`,
+`list_common_events`, `create_common_event`, `create_event`,
+`list_timelines`, `read_timeline`, `write_timeline`, `validate_scene`,
+`get_state`. Guía completa y recetas en [docs/MCP.md](docs/MCP.md).
 
 ### Comandos incluidos (v1)
 
 | Categoría | Comandos |
 | --- | --- |
-| **Message** | Show Timeline (Dialogic 2) |
+| **Message** | Show Timeline (Dialogic 2 · Dialogue Manager · cuadro integrado) |
 | **Logic** | If/Else, Label, Jump to Label, Wait, Call Common Event, Call Method, Comment |
 | **State** | Switch, Self Switch (A–D), Variable (set/+−×÷%/random) |
-| **Audio** | Play Sound, Play Music, Stop Music *(handlers)* |
-| **Movement** | Move Player, Set Direction, Move Event *(handlers)* |
-| **Scene** | Transfer Player, Screen Effect *(handlers)* |
+| **Audio** | Play Sound, Play Music, Stop Music *(defaults incluidos, reemplazables)* |
+| **Movement** | Move Player, Set Direction, Move Event *(defaults incluidos, reemplazables)* |
+| **Scene** | Transfer Player, Screen Effect *(defaults incluidos, reemplazables)* |
 | **Advanced** | Emit Signal, Call Method |
 
 ### Comandos personalizados
@@ -184,14 +252,19 @@ if not MakerEvents.load_data(data):
 
 Este repositorio **es** un proyecto de Godot: ábrelo y ejecuta
 `examples/main.tscn` (aldea con cofre, elder y puerta). Los handlers de demo
-están en `examples/demo_handlers.gd`.
+(`examples/demo_handlers.gd`) son **opcionales** desde la 1.2.0: los defaults
+del runtime ya hacen funcionar la demo — ese archivo es ahora la referencia
+para escribir los tuyos.
 
 ```bash
 # Comprobación de compilación (headless)
 godot --headless --path . --script res://tests/compile_check.gd
-# Smoke test del runtime (27 checks)
+# Smoke test del runtime (51 checks)
 godot --headless --path . res://tests/runtime_test.tscn
 ```
+
+La capa MCP se verifica end-to-end manejando `mcp_server.py` por stdio contra
+un Godot headless real (52 checks); véase [docs/MCP.md](docs/MCP.md).
 
 ---
 
@@ -229,15 +302,32 @@ bottom panel, with its own theme.
 - **100 % Godot Resources**: every page (`MEEventPage`), condition
   (`MECondition`) and command (`MECommand`) is a `Resource` → stored in your
   `.tscn` or shared `.tres` files, git-friendly and serializable.
-- **Truly plug & play**: the runtime ships no gameplay implementations. You
-  register *handlers* and decide how a sound plays, how the player moves or
-  how a fade renders. Without a handler the command skips with a clear
-  warning — it never breaks your game.
+- **Works out of the box, still plug & play**: since 1.2.0 the runtime ships
+  **default handlers** (`MEDefaultHandlers`) — sounds, music, movement,
+  transfers and screen effects just work. The moment your game registers its
+  own (`register_handler()`), **yours wins**; disable all defaults with
+  `MakerEvents.remove_default_handlers()` or the project setting
+  `maker_events/runtime/default_handlers`.
+- **Three dialogue systems + your own**: the **Show Timeline** command
+  dispatches to a provider: your custom runner
+  (`register_dialogue_runner()`) → **Dialogic 2** → **Dialogue Manager**
+  (Nathan Hoad) → **built-in text box**. Pin one in *Project Settings →
+  MakerEvents → dialogue/provider* or leave it on `auto`. The built-in box
+  reads plain `.txt` with `Speaker: text`, `[Open it?]` and `( Yes ) ( No )`
+  options — the picked choice lands in a variable (`choice` by default) and
+  emits `choice_made`.
 - **Deep Dialogic 2 integration**: write Dialogic timelines directly inside
   the MakerEvents interface (inline editing of the real `.dtl`, autocompletion
   from Dialogic's characters, timeline creation), execution via
   `Dialogic.start()` awaiting `timeline_ended`, and automatic mirroring of
-  your switches/variables into Dialogic (`{me_gate_open}`).
+  your switches/variables into Dialogic (`{me_gate_open}`). With **Dialogue
+  Manager**, the runtime registers itself as a state context, so dialogue
+  conditions and mutations call `MakerEvents.get_switch("…")` directly.
+- **AI agent API (MCP)**: the addon ships an **MCP server**
+  (`addons/maker_events/api/mcp_server.py`, stdlib only) exposing 16 tools an
+  agent (Claude, Cursor…) can use to inspect scenes, create events and
+  common events, manage switches/variables, write dialogue files and
+  validate scenes against your real project — see [docs/MCP.md](docs/MCP.md).
 - **Common events** (`MECommonEvents`) and global databases (`MEGlobals`),
   like MV's database.
 - **Easy saving**: `MakerEvents.save_data()` returns a JSON-safe dictionary;
@@ -266,14 +356,17 @@ bottom panel, with its own theme.
 
 ### The plug & play pattern (for programmers)
 
-Commands only describe *what* to do. You register *how*:
+Commands only describe *what* to do. Since 1.2.0 the **default handlers**
+already make everything work; the day you want your own rules you register
+*how* — and your handler replaces the default:
 
 ```gdscript
 # Any script in your game (e.g. an autoload):
 func _ready() -> void:
+    # This REPLACES the default play_sound handler:
     MakerEvents.register_handler("play_sound", _play_sound)
-    MakerEvents.register_handler("move_player", _move_player)
-    MakerEvents.register_handler("transfer_player", _transfer_player)
+    # Restore the default whenever you like:
+    # MakerEvents.set_default_handler("play_sound", Callable())
 
 func _play_sound(ctx: MEContext, cmd: MECommand) -> void:
     # Your rules: buses, pooling, positional audio…
@@ -296,7 +389,9 @@ Your own methods also receive the context (`ctx.event`, `ctx.page`,
 `ctx.player`, full state), so `Call Method` commands can do anything you need
 — including awaiting coroutines.
 
-### Writing Dialogic 2 dialogue from the addon
+### Writing dialogue from the addon
+
+**With Dialogic 2** (detected automatically):
 
 1. Add a **Show Timeline** command in the *Event Editor* tab.
 2. Write the timeline in the integrated editor under *Parameters* (or use the
@@ -315,20 +410,64 @@ else:
 	The gate is locked.
 ```
 
-Without Dialogic installed the command degrades gracefully (warning and skip),
-or uses your own runner registered with
-`MakerEvents.register_dialogue_runner()`.
+**With Dialogue Manager** (Nathan Hoad): the command loads the `.dialogue`
+resource, hands it to its balloon (`show_dialogue_balloon`) and awaits
+`dialogue_ended`. The runtime registers itself as a state context, so your
+dialogue conditions and mutations can do:
+
+```
+~ greeting
+- when MakerEvents.get_switch("met_elder") == false
+    Elder: First time here?
+- do MakerEvents.set_switch("met_elder", true)
+Elder: Stay safe in the woods.
+```
+
+**With no dialogue addon at all**: the **built-in text box** reads plain
+`.txt` files:
+
+```
+Elder: Welcome, traveler.
+[Do you want to open it?]
+( Yes ) ( No )
+```
+
+Each line waits for the *interact* action; the picked option is stored in the
+global `choice` variable and emits `choice_made(variable, index)` — chain an
+**If** command on it to branch.
+
+The editor badge ("runs via …") always tells you which system will run the
+file based on its extension (`.dtl` / `.dialogue` / `.txt`) and the provider
+setting.
+
+### AI agents (MCP)
+
+MakerEvents ships an **MCP server** so an AI agent edits your events directly
+against the real project:
+
+```json
+{ "mcpServers": { "makerevents": {
+    "command": "python3",
+    "args": ["/path/addons/maker_events/api/mcp_server.py",
+             "--project", "/path/to/your/project"] } } }
+```
+
+16 tools: `get_status`, `list_scenes`, `get_scene`, `list_commands`,
+`list_conditions`, `list_globals`, `upsert_global`, `delete_global`,
+`list_common_events`, `create_common_event`, `create_event`,
+`list_timelines`, `read_timeline`, `write_timeline`, `validate_scene`,
+`get_state`. Full guide and recipes in [docs/MCP.md](docs/MCP.md).
 
 ### Built-in commands (v1)
 
 | Category | Commands |
 | --- | --- |
-| **Message** | Show Timeline (Dialogic 2) |
+| **Message** | Show Timeline (Dialogic 2 · Dialogue Manager · built-in box) |
 | **Logic** | If/Else, Label, Jump to Label, Wait, Call Common Event, Call Method, Comment |
 | **State** | Switch, Self Switch (A–D), Variable (set/+−×÷%/random) |
-| **Audio** | Play Sound, Play Music, Stop Music *(handlers)* |
-| **Movement** | Move Player, Set Direction, Move Event *(handlers)* |
-| **Scene** | Transfer Player, Screen Effect *(handlers)* |
+| **Audio** | Play Sound, Play Music, Stop Music *(defaults included, replaceable)* |
+| **Movement** | Move Player, Set Direction, Move Event *(defaults included, replaceable)* |
+| **Scene** | Transfer Player, Screen Effect *(defaults included, replaceable)* |
 | **Advanced** | Emit Signal, Call Method |
 
 ### Custom commands
@@ -364,14 +503,19 @@ if not MakerEvents.load_data(data):
 
 This repository **is** a Godot project: open it and run
 `examples/main.tscn` (a tiny village with a chest, an elder and a gate). The
-demo handlers live in `examples/demo_handlers.gd`.
+demo handlers (`examples/demo_handlers.gd`) are **optional** since 1.2.0 —
+the runtime's defaults already run the demo; that file is now the reference
+for writing your own.
 
 ```bash
 # Compile check (headless)
 godot --headless --path . --script res://tests/compile_check.gd
-# Runtime smoke test (27 checks)
+# Runtime smoke test (51 checks)
 godot --headless --path . res://tests/runtime_test.tscn
 ```
+
+The MCP layer is verified end-to-end by driving `mcp_server.py` over stdio
+against a real headless Godot (52 checks); see [docs/MCP.md](docs/MCP.md).
 
 ### Acknowledgements
 
@@ -379,7 +523,8 @@ Inspired by the event systems of RPG Maker MV and by
 [Kitchen Events](https://spritekitchen.com/blog/kitchen-events-godot-rpg-events/)
 (Sprite Kitchen) — a different architecture, but a great reference for what
 RPG Maker events in Godot can feel like. Dialogue powered by
-[Dialogic 2](https://github.com/dialogic-godot/dialogic).
+[Dialogic 2](https://github.com/dialogic-godot/dialogic) and compatible with
+[Dialogue Manager](https://github.com/nathanhoad/godot_dialogue_manager).
 
 ## License
 

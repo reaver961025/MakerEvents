@@ -17,6 +17,8 @@ func _ready() -> void:
 	await _test_jump_and_if()
 	await _test_common_events()
 	await _test_timeline_graceful_skip()
+	await _test_default_handlers()
+	await _test_builtin_dialogue()
 	print("runtime_test: %d checks, %d failures" % [_checks, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
 
@@ -236,13 +238,12 @@ func _test_common_events() -> void:
 	event.queue_free()
 
 
-# --- 7. Dialogic graceful skip ------------------------------------------
+# --- 7. Dialogue provider layer -------------------------------------------
 
 func _test_timeline_graceful_skip() -> void:
 	print("[timeline without Dialogic]")
 	var rt: Node = MakerEvents
 	rt.reset()
-	var dialogic_exists := get_tree().root.has_node("Dialogic")
 	var event := MEEvent.new()
 	add_child(event)
 	var cmd := MEShowTimelineCommand.new()
@@ -251,5 +252,131 @@ func _test_timeline_graceful_skip() -> void:
 	page.commands = [cmd]
 	event.pages = [page]
 	await rt.run_page_once(event, page)
-	_check(true, "show timeline completed without crash (dialogic=%s)" % dialogic_exists)
+	_check(true, "show timeline completed without crash (provider=%s)" % rt.resolve_dialogue_provider())
 	event.queue_free()
+
+
+# --- 8. Default handlers (overridable, opt-out) ---------------------------
+
+func _test_default_handlers() -> void:
+	print("[default handlers]")
+	var rt: Node = MakerEvents
+	rt.reset()
+	# Self-contained: earlier tests left their own handlers behind; restore
+	# a pristine default installation first.
+	rt.remove_default_handlers()
+	for action in ["play_sound", "play_music", "stop_music", "move_player",
+			"move_event", "set_direction", "transfer_player", "screen_effect"]:
+		if rt.has_handler(action):
+			rt.unregister_handler(action)
+	rt.install_default_handlers()
+	_check(rt.use_default_handlers(), "defaults enabled by project setting")
+	for action in ["play_sound", "play_music", "stop_music", "move_player",
+			"move_event", "set_direction", "transfer_player", "screen_effect"]:
+		_check(rt.has_handler(action), "default handler registered: %s" % action)
+
+	# A game handler replaces the default; unregistering restores it.
+	var seen := []
+	rt.register_handler("play_sound", func(ctx, cmd) -> void: seen.append(cmd))
+	var replaced: Callable = rt.get_handler("play_sound")
+	_check(replaced.is_valid() and not str(replaced.get_object()).contains("MEDefaultHandlers"),
+			"game handler wins over default")
+	rt.unregister_handler("play_sound")
+	_check(not rt.has_handler("play_sound"), "unregister leaves the slot empty (defaults do not respawn mid-run)")
+
+	# set_default_handler(null) reinstalls the default implementation.
+	rt.set_default_handler("play_sound", Callable())
+	_check(rt.has_handler("play_sound"), "set_default_handler restores the default")
+	rt.set_default_handler("play_sound", func(ctx, cmd) -> void: seen.append(cmd))
+	_check(not str(rt.get_handler("play_sound").get_object()).contains("MEDefaultHandlers"),
+			"set_default_handler installs a custom one again")
+
+	# The default screen_effect handler actually runs (headless: fades are
+	# instant, but the command must not warn/crash).
+	var fade_cmd := MEScreenCommand.new()
+	fade_cmd.effect = MEScreenCommand.Effect.FADE_OUT
+	fade_cmd.duration = 0.01
+	var page := MEEventPage.new()
+	page.commands = [fade_cmd]
+	var event := MEEvent.new()
+	add_child(event)
+	event.pages = [page]
+	await rt.run_page_once(event, page)
+	_check(true, "screen_effect through default handler ran")
+	event.queue_free()
+
+	# Opt-out: removing defaults leaves no handlers at all. Drop the custom
+	# play_sound handler this test installed first — remove_default_handlers
+	# deliberately keeps game-registered handlers.
+	rt.unregister_handler("play_sound")
+	rt.remove_default_handlers()
+	for action in ["play_sound", "play_music", "move_player", "screen_effect"]:
+		_check(not rt.has_handler(action), "opt-out removes default: %s" % action)
+	rt.install_default_handlers()
+	_check(rt.has_handler("play_sound"), "re-install works")
+
+
+# --- 9. Built-in dialogue box ----------------------------------------------
+
+func _test_builtin_dialogue() -> void:
+	print("[built-in dialogue]")
+	var rt: Node = MakerEvents
+	rt.reset()
+	_check(rt.resolve_dialogue_provider() == "builtin", "resolves to built-in without dialogue addons")
+
+	var path := "res://tests/tmp_builtin_dialogue.txt"
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string("Elder: Hello, traveler.\n[Open the chest?]\n( Yes ) ( No )\n")
+	file.close()
+
+	var texts := []
+	rt.text_started.connect(func(text, speaker): texts.append([text, speaker]))
+	var choice_seen := []
+	rt.choice_made.connect(func(variable, index): choice_seen.append([variable, index]))
+
+	# Choice flow: the box stores the picked index into the choice variable
+	# and emits choice_made. Input is simulated on the next frame.
+	call_deferred("_simulate_builtin_input")
+	await rt.run_timeline(path)
+	_check(texts.size() >= 1 and texts[0][0] == "Hello, traveler." and texts[0][1] == "Elder",
+			"built-in line parsed (speaker + text)")
+	_check(texts.size() >= 2 and texts[1][0] == "Open the chest?",
+			"choice prompt shown as second line")
+	_check(choice_seen.size() == 1 and choice_seen[0][0] == "choice",
+			"choice_made emitted with default variable")
+	_check(int(rt.get_variable("choice")) == choice_seen[0][1],
+			"choice index stored in the variable")
+
+	# The lambdas below stay connected for the rest of the session (they are
+	# plain Array appends); disconnecting a *different* lambda instance would
+	# warn, so no disconnect happens here.
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+## Presses the accept action and then clicks the first choice button while
+## the built-in box is open (headless-safe: drives the UI directly).
+func _simulate_builtin_input() -> void:
+	await get_tree().create_timer(0.05).timeout
+	Input.action_press("ui_accept")
+	await get_tree().process_frame
+	Input.action_release("ui_accept")
+	# Find the runtime's built-in box layer and press its first Button.
+	for i in 40:
+		await get_tree().process_frame
+		var rt: Node = MakerEvents
+		var box := _find_first_button(rt)
+		if box != null:
+			box.pressed.emit()
+			return
+
+
+func _find_first_button(root_node: Node) -> Button:
+	if root_node == null:
+		return null
+	for child in root_node.get_children():
+		if child is Button:
+			return child
+		var found := _find_first_button(child)
+		if found != null:
+			return found
+	return null

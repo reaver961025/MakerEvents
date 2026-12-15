@@ -1,5 +1,63 @@
 # Changelog
 
+## 1.2.0 — 2026-12-15
+
+MakerEvents now **works out of the box and stays plug & play**, talks to
+three dialogue systems, and ships an **MCP server** so AI agents can build
+events for you.
+
+- **Default handlers (new module `MEDefaultHandlers`)**: sounds, music,
+  movement, transfers and screen effects execute without a single line of
+  setup. Both worlds at once:
+  - your own `register_handler()` call still **replaces** the default
+    (game code always wins);
+  - `MakerEvents.set_default_handler(action, Callable())` restores one;
+  - `remove_default_handlers()` / `install_default_handlers()` opt out/in
+    at runtime; project setting `maker_events/runtime/default_handlers`
+    disables them globally.
+- **Dialogue provider layer**: `Show Timeline` now dispatches to a
+  provider, resolved in this order — custom runner
+  (`register_dialogue_runner`) → **Dialogic 2** → **Nathan Hoad's
+  Dialogue Manager** → **built-in text box**. Pin one with
+  `maker_events/dialogue/provider` (`auto` by default).
+  - Dialogue Manager runs `.dialogue` resources through its balloon and
+    awaits `dialogue_ended`; the runtime registers itself as the
+    `MakerEvents` state context, so conditions/mutations can call
+    `get_switch("…")` / `set_switch("…")` directly.
+  - New **built-in text box**: plain `.txt` files with
+    `Speaker: line`, `[choice prompt]` and `( Yes ) ( No )` options; picked
+    index lands in a variable (default `choice`) and the new
+    `text_started` / `text_finished` / `choice_made` signals fire.
+  - Settings tab and the timeline editor badge show which system will run
+    each file (`.dtl` / `.dialogue` / `.txt`).
+- **Agent API + MCP server** (`addons/maker_events/api/`):
+  - `MEAgentAPI` — typed facade: project scanning, event/common-event
+    creation, globals CRUD, dialogue file I/O, scene validation; every
+    method returns an `{ok, error, …}` envelope.
+  - `me_mcp_bridge.gd` — JSON-lines over stdin/stdout inside
+    `godot --headless`.
+  - `mcp_server.py` — **Model Context Protocol server** (JSON-RPC 2.0,
+    stdio, Python 3.10+ standard library only) exposing **16 tools**
+    (`get_status`, `list_scenes`, `get_scene`, `list_commands`,
+    `list_conditions`, `list_globals`, `upsert_global`, `delete_global`,
+    `list_common_events`, `create_common_event`, `create_event`,
+    `list_timelines`, `read_timeline`, `write_timeline`, `validate_scene`,
+    `get_state`). Each call spawns a fresh headless Godot and exits — no
+    daemon, no ports. See `docs/MCP.md` for Claude/Cursor setup.
+- **New runtime API surface**: `use_default_handlers()`,
+  `install_default_handlers()`, `remove_default_handlers()`,
+  `set_default_handler()`, `get_handler()`, `get_dialogue_runner()`,
+  `get_dialogue_provider()`, `resolve_dialogue_provider()`,
+  `dialogic_available()`, `dialogue_manager_available()`.
+- **Editor**: Settings tab gains the dialogue provider picker, default
+  handlers switch, integration status for all three dialogue systems; the
+  timeline editor shows a "runs via …" badge and accepts `.txt` / `.dialogue`
+  paths; version strings updated.
+- **Tests**: runtime suite grew from 27 to **51 checks** (default handler
+  override/restore/opt-out, built-in dialogue box incl. simulated input and
+  choices); the MCP layer is verified end-to-end (52 checks: handshake,
+  tools/list, real create/read/write against headless Godot, error paths).
+
 ## 1.1.0 — 2026-12-14
 
 The editor moves out of a side dock into **its own dedicated section**, in the

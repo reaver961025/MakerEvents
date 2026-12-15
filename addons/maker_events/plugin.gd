@@ -155,3 +155,35 @@ func _register_project_settings() -> void:
 			"hint": PROPERTY_HINT_NONE,
 			"hint_string": "",
 		})
+	if not ProjectSettings.has_setting("maker_events/dialogue/provider"):
+		ProjectSettings.set_setting("maker_events/dialogue/provider", "auto")
+		ProjectSettings.add_property_info({
+			"name": "maker_events/dialogue/provider",
+			"type": TYPE_STRING,
+			"hint": PROPERTY_HINT_ENUM,
+			"hint_string": "auto,dialogic,dialogue_manager,builtin",
+		})
+	if not ProjectSettings.has_setting("maker_events/runtime/default_handlers"):
+		ProjectSettings.set_setting("maker_events/runtime/default_handlers", true)
+		ProjectSettings.add_property_info({
+			"name": "maker_events/runtime/default_handlers",
+			"type": TYPE_BOOL,
+			"hint": PROPERTY_HINT_NONE,
+			"hint_string": "",
+		})
+	if not ProjectSettings.has_setting("maker_events/dialogue/choice_variable"):
+		ProjectSettings.set_setting("maker_events/dialogue/choice_variable", "choice")
+		ProjectSettings.add_property_info({
+			"name": "maker_events/dialogue/choice_variable",
+			"type": TYPE_STRING,
+			"hint": PROPERTY_HINT_NONE,
+			"hint_string": "",
+		})
+	if not ProjectSettings.has_setting("maker_events/dialogue/dm_register_context"):
+		ProjectSettings.set_setting("maker_events/dialogue/dm_register_context", true)
+		ProjectSettings.add_property_info({
+			"name": "maker_events/dialogue/dm_register_context",
+			"type": TYPE_BOOL,
+			"hint": PROPERTY_HINT_NONE,
+			"hint_string": "",
+		})

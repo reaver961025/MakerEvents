@@ -14,7 +14,7 @@ orchestrates commands; *your game* decides how every action actually executes
 │  Event Editor (browser → pages → conditions → command list   │
 │  → parameter form) · Common Events · Switches & Variables    │
 │  · Settings, on a shared theme (me_theme.gd)                 │
-│  + embedded Dialogic timeline (.dtl) editor                  │
+│  + embedded dialogue editor (.dtl/.dialogue/.txt)            │
 ├──────────────────────────────────────────────────────────────┤
 │  RESOURCES (addons/maker_events/resources)                   │
 │  MEEventPage · MECondition (+ subclasses) · MECommand (+ sub) │
@@ -24,10 +24,18 @@ orchestrates commands; *your game* decides how every action actually executes
 │  RUNTIME (addons/maker_events/runtime)                       │
 │  MakerEvents autoload: state (switches / self switches /     │
 │  variables / counters), page resolver, command interpreter,  │
-│  action-handler registry, Dialogic bridge, save_data()       │
+│  action-handler registry + MEDefaultHandlers (ready-made     │
+│  implementations, overridable), dialogue provider layer      │
+│  (custom runner → Dialogic 2 → Dialogue Manager → built-in    │
+│  text box), save_data()                                      │
+├──────────────────────────────────────────────────────────────┤
+│  AGENT API (addons/maker_events/api)                         │
+│  MEAgentAPI (typed facade) · me_mcp_bridge.gd (JSON-lines)   │
+│  · mcp_server.py (MCP JSON-RPC over stdio, 16 tools)         │
 ├──────────────────────────────────────────────────────────────┤
 │  YOUR GAME (plug & play layer)                               │
 │  Registers handlers: play_sound, move_player, transfer, ...  │
+│  (each one replaces the matching default)                    │
 │  Subclasses MECommand / MECondition for custom commands      │
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -51,30 +59,79 @@ orchestrates commands; *your game* decides how every action actually executes
 highest position in the list downwards; the first page whose conditions all
 match becomes the active page.
 
-## The action-handler registry (plug & play)
+## The action-handler registry (works out of the box, still plug & play)
 
-The runtime ships *no* gameplay implementations. Instead, every built-in
-command that touches the world delegates to a named handler:
+Every built-in command that touches the world delegates to a **named
+handler**. Since 1.2.0 the runtime installs **default implementations**
+(`MEDefaultHandlers`) for all of them at startup, so events run without any
+setup — and your own registration still has the final say:
 
 ```gdscript
 # Your game (any script, e.g. an autoload):
 MakerEvents.register_handler("play_sound", func(ctx, cmd):
     AudioServer.play(cmd.stream)   # your rules, your buses
 )
-MakerEvents.register_handler("move_player", func(ctx, cmd):
-    await ctx.player.custom_walk_to(cmd.target)  # your controller
-)
+# ^ replaces the default for play_sound — game code always wins.
+MakerEvents.set_default_handler("play_sound", Callable())  # restore default
+MakerEvents.remove_default_handlers()   # opt out entirely
 ```
 
 Registered handlers receive the `MEContext` and the command resource, and may
-be `async`. If no handler is registered for a command, the interpreter logs a
-clear warning and skips it — events never crash your game. Handlers can be
-inspected with `MakerEvents.has_handler(name)` and replaced at any time
-(the last registered wins, so game code always has the final say).
+be `async`. If a slot ends up with no handler at all (defaults disabled and
+nothing registered), the interpreter logs a clear warning and skips the
+command — events never crash your game. Handlers can be inspected with
+`MakerEvents.has_handler(name)` / `get_handler(name)` and replaced at any
+time (the last registered wins).
 
-Commands that need no game-specific behaviour run out of the box:
+The defaults are deliberately simple and dependency-free: one-shot
+`AudioStreamPlayer`s, a dedicated music player with fades, straight-line
+movement tweens at `default_move_speed`, rotation-based facing, scene
+transfers with fade + spawn markers, and a full-screen `CanvasLayer` for
+fades/flashes/camera shake. Games with real systems replace exactly the
+slots they care about.
+
+Commands that need no world-facing behaviour run out of the box:
 switches, variables, self switches, waits, labels, common events,
-conditionals, and (if Dialogic 2 is installed) dialogue timelines.
+conditionals and dialogue.
+
+## Dialogue provider layer
+
+`run_timeline()` (the `Show Timeline` command) dispatches to the resolved
+provider — the first that applies:
+
+1. a **custom runner** registered with `register_dialogue_runner()`;
+2. **Dialogic 2**, when its autoload is present — `Dialogic.start()` +
+   await `timeline_ended`, with switches/variables mirrored as `me_*`;
+3. **Dialogue Manager** (Nathan Hoad), when its autoload is present —
+   `show_dialogue_balloon()` + await `dialogue_ended`; the runtime registers
+   itself as the `MakerEvents` state context so conditions/mutations can
+   call `get_switch("…")` / `set_switch("…")` directly;
+4. the **built-in text box** — plain `.txt` with `Speaker: line`,
+   `[choice prompt]` and `( A ) ( B )` options; picks land in the
+   `choice` variable and emit `choice_made`.
+
+`Project Settings → maker_events/dialogue/provider` pins one
+(`auto` default; resolution order above). `resolve_dialogue_provider()`
+reports the live answer. The file extension drives the editor badge and the
+MCP docs: `.dtl` for Dialogic, `.dialogue` for Dialogue Manager, `.txt` for
+the built-in box.
+
+## Agent API (MCP)
+
+External tools talk to the project through three small pieces under
+`addons/maker_events/api/`:
+
+- **`MEAgentAPI`** — the typed facade: project scanning, event/common-event
+  creation, globals CRUD, dialogue file I/O, scene linting. Every mutating
+  method returns an `{ok, error, …}` envelope.
+- **`me_mcp_bridge.gd`** — JSON-lines over stdin/stdout, one request per
+  line, running inside `godot --headless`.
+- **`mcp_server.py`** — the MCP server (JSON-RPC 2.0 over stdio, Python
+  standard library only) exposing 16 tools. Each call spawns a fresh
+  headless Godot with the bridge and exits — stateless, no daemon.
+
+See [MCP.md](MCP.md) for setup and [AGENT_API.md](AGENT_API.md) for the
+GDScript-level reference.
 
 ## Dialogic 2 integration
 
@@ -95,9 +152,10 @@ Detected automatically (`ProjectSettings.has_setting("autoload/Dialogic")`).
   variables are mirrored into Dialogic's `VAR` subsystem with an `me_` prefix
   on every change, so timelines can branch on `{me_gate_open}` and your game
   state stays the single source of truth.
-- Without Dialogic installed, dialogue commands degrade gracefully: the
-  command is skipped with a warning, or runs through a custom dialogue runner
-  you register with `MakerEvents.register_handler("show_timeline", ...)`.
+- When Dialogic is not installed, the dialogue provider layer falls back to
+  Dialogue Manager, the built-in text box, or your custom runner (see the
+  section above) — the command is never skipped silently while a
+  fallback exists.
 
 ## Editor UI (RPG Maker MV style)
 

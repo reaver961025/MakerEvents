@@ -3,26 +3,39 @@ extends Node
 ##
 ## Owns the game-wide event state (global switches, variables, self
 ## switches, run counters), the command interpreter and the action-handler
-## registry. It deliberately ships **no gameplay implementations**: every
-## world-facing behaviour (sounds, movement, transfers, fades) is delegated
-## to handlers your game registers, so MakerEvents never fights your code.
+## registry.
+##
+## Out of the box it ships **default handlers** (see `MEDefaultHandlers`) so
+## sounds, music, movement, transfers and screen effects just work; your game
+## can replace any of them with `register_handler()` — a registered handler
+## always wins over the default one. Turn them all off with
+## `use_default_handlers(false)` for a 100 % hand-rolled setup.
+##
+## Dialogue goes through a small provider layer: Dialogic 2 and Nathan
+## Hoad's Dialogue Manager are detected automatically (project setting
+## `maker_events/dialogue/provider` pins one), and `register_dialogue_runner()`
+## still lets you plug anything else.
 ##
 ## Signals you will use most:
 ## - `state_changed`                — any switch/variable/self switch changed
 ## - `event_started(event)`         — a blocking event started running
 ## - `event_finished(event, done)`  — a blocking event ended
 ## - `custom_signal(name, args)`    — fired by the Emit Signal command
-##
-## Dialogue runs through Dialogic 2 when it is installed (see `run_timeline`).
+## - `text_started` / `text_finished` — the built-in dialogue box opened/closed
+## - `choice_made(variable, index)` — a choice made in the built-in box
 
 signal state_changed
 signal event_started(event: Node)
 signal event_finished(event: Node, completed: bool)
 signal page_changed(event: Node, page: Resource)
 signal custom_signal(signal_name: String, args: Array)
+signal text_started(text: String, speaker: String)
+signal text_finished(text: String, speaker: String)
+signal choice_made(variable_name: String, index: int)
 
 const SAVE_SCHEMA := 1
 const SELF_SWITCH_LETTERS := ["A", "B", "C", "D"]
+const DIALOGUE_PROVIDERS := ["auto", "dialogic", "dialogue_manager", "builtin"]
 
 # --- Event state -----------------------------------------------------------
 
@@ -49,12 +62,65 @@ var _dialogue_runner: Callable = Callable()
 ## Cached Dialogic availability check.
 var _dialogic_ok: int = -1  # -1 unknown, 1 yes, 0 no
 
+## Cached Dialogue Manager availability check.
+var _dm_ok: int = -1
+
+## Default handlers module, instantiated in _ready() (null when disabled).
+## Held as a plain Node and loaded from its script path so this autoload
+## never depends on the global class cache being fresh.
+var _defaults: Node = null
+
+const DEFAULT_HANDLERS_SCRIPT := "res://addons/maker_events/runtime/me_default_handlers.gd"
+
 ## Number of currently running blocking events.
 var _blocking_runs: int = 0
 
 
 func _ready() -> void:
 	randomize()
+	if use_default_handlers():
+		install_default_handlers()
+
+
+# === DEFAULT HANDLERS ======================================================
+
+## True when default world-facing handlers are enabled (project setting
+## `maker_events/runtime/default_handlers`, default true).
+func use_default_handlers() -> bool:
+	return bool(ProjectSettings.get_setting("maker_events/runtime/default_handlers", true))
+
+
+## Replaces the default implementation of one action with your own, or pass
+## an invalid Callable to restore the default. The change is instant and
+## runtime-wide.
+func set_default_handler(action_name: String, handler: Callable) -> void:
+	if handler.is_valid():
+		register_handler(action_name, handler)
+	elif _defaults != null:
+		register_handler(action_name, _defaults.get_handler(action_name))
+
+
+## Instantiates the default handlers module and installs every default not
+## already overridden. No-op when defaults are disabled or already installed.
+func install_default_handlers() -> void:
+	if not use_default_handlers() or _defaults != null:
+		return
+	var script: GDScript = load(DEFAULT_HANDLERS_SCRIPT)
+	if script == null:
+		return
+	_defaults = script.new()
+	_defaults.name = "MEDefaultHandlers"
+	add_child(_defaults)
+	_defaults.install(self)
+
+
+## Removes the default handlers (only those not replaced by the game).
+func remove_default_handlers() -> void:
+	if _defaults == null:
+		return
+	_defaults.uninstall(self)
+	_defaults.queue_free()
+	_defaults = null
 
 
 # === STATE ==================================================================
@@ -218,6 +284,11 @@ func has_handler(action_name: String) -> bool:
 	return _handlers.has(action_name)
 
 
+## The Callable currently registered for an action (invalid when none).
+func get_handler(action_name: String) -> Callable:
+	return _handlers.get(action_name, Callable())
+
+
 ## Called by handler-delegating commands. Skips with a clear warning when no
 ## handler is registered — events never crash the game.
 func call_handler(action_name: String, ctx: MEContext, cmd: MECommand) -> Variant:
@@ -234,34 +305,316 @@ func call_handler(action_name: String, ctx: MEContext, cmd: MECommand) -> Varian
 # === DIALOGUE ==============================================================
 
 ## Register a custom dialogue runner: `func(timeline_path: String) -> void`
-## (may be async). Overrides the built-in Dialogic integration.
+## (may be async). Overrides every built-in provider (Dialogic, Dialogue
+## Manager, the built-in box) — highest priority of all.
 func register_dialogue_runner(runner: Callable) -> void:
 	_dialogue_runner = runner
 
 
-## Runs a Dialogic timeline and waits for `Dialogic.timeline_ended`.
-## Falls back to a registered dialogue runner first (plug & play), then to
-## the built-in Dialogic 2 integration, then warns and returns.
-## Dialogic is accessed dynamically so the addon parses with or without it.
+func get_dialogue_runner() -> Callable:
+	return _dialogue_runner
+
+
+## Which system executes dialogue. Order under "auto": custom runner →
+## Dialogic 2 → Dialogue Manager → built-in text box.
+func get_dialogue_provider() -> String:
+	var pinned: String = ProjectSettings.get_setting("maker_events/dialogue/provider", "auto")
+	if DIALOGUE_PROVIDERS.has(pinned):
+		return pinned
+	return "auto"
+
+
+## Human-readable name of the system that would run dialogue right now
+## (useful for settings UIs and tests).
+func resolve_dialogue_provider() -> String:
+	if _dialogue_runner.is_valid():
+		return "custom"
+	match get_dialogue_provider():
+		"dialogic":
+			return "dialogic" if dialogic_available() else "builtin"
+		"dialogue_manager":
+			return "dialogue_manager" if dialogue_manager_available() else "builtin"
+		_:
+			if dialogic_available():
+				return "dialogic"
+			if dialogue_manager_available():
+				return "dialogue_manager"
+			return "builtin"
+
+
+## True when Dialogic 2 is installed in this project.
+func dialogic_available() -> bool:
+	if _dialogic_ok == -1:
+		_dialogic_ok = 1 if ProjectSettings.has_setting("autoload/Dialogic") else 0
+	return _dialogic_ok == 1
+
+
+## True when Nathan Hoad's Dialogue Manager is installed in this project.
+func dialogue_manager_available() -> bool:
+	if _dm_ok == -1:
+		_dm_ok = 1 if ProjectSettings.has_setting("autoload/DialogueManager") else 0
+	return _dm_ok == 1
+
+
+## Runs a dialogue resource and waits until it finishes. Dispatches to the
+## resolved provider: a registered custom runner first, then Dialogic 2,
+## then Dialogue Manager, then the built-in text box (which treats the path
+## as plain text). Everything is accessed dynamically, so the addon parses
+## with or without either dialogue addon installed.
 func run_timeline(timeline_path: String) -> void:
 	if timeline_path == "":
 		return
-	if _dialogue_runner.is_valid():
-		await _dialogue_runner.call(timeline_path)
-		return
+	match resolve_dialogue_provider():
+		"custom":
+			await _dialogue_runner.call(timeline_path)
+		"dialogic":
+			await _run_dialogic_timeline(timeline_path)
+		"dialogue_manager":
+			await _run_dm_dialogue(timeline_path)
+		_:
+			await _run_builtin_text(timeline_path)
+
+
+# --- Provider: Dialogic 2 --------------------------------------------------
+
+func _run_dialogic_timeline(timeline_path: String) -> void:
 	var dialogic := _dialogic_node()
-	if dialogic != null:
-		_sync_all_to_dialogic(dialogic)
-		dialogic.start(timeline_path)
-		await dialogic.timeline_ended
+	if dialogic == null:
+		push_warning("MakerEvents: Dialogic 2 was the resolved dialogue provider but its autoload is missing — dialogue skipped.")
 		return
-	push_warning("MakerEvents: dialogue requested (%s) but neither Dialogic 2 nor a custom dialogue runner is available — skipped." % timeline_path)
+	_sync_all_to_dialogic(dialogic)
+	dialogic.start(timeline_path)
+	await dialogic.timeline_ended
 
 
 func _dialogic_node() -> Node:
 	if _dialogic_ok == -1:
 		_dialogic_ok = 1 if get_tree().root.has_node("Dialogic") else 0
 	return get_node_or_null("/root/Dialogic") if _dialogic_ok == 1 else null
+
+
+# --- Provider: Dialogue Manager (Nathan Hoad) ------------------------------
+
+func _dm_node() -> Node:
+	if _dm_ok == -1:
+		_dm_ok = 1 if get_tree().root.has_node("DialogueManager") else 0
+	return get_node_or_null("/root/DialogueManager") if _dm_ok == 1 else null
+
+
+## Runs a `.dialogue` resource through Dialogue Manager's balloon and waits
+## for `dialogue_ended`. The runtime itself is passed as an extra game state,
+## so dialogue conditions and mutations can call `get_switch("…")`,
+## `set_switch("…")`, `get_variable("…")`, `set_variable("…")` directly:
+## [codeblock]
+## ~ greeting
+## Elder: Welcome, traveler.
+## - when get_switch("met_elder") == false
+##     Elder: First time here?
+## - do set_switch("met_elder", true)
+## Elder: Farewell.
+## [/codeblock]
+func _run_dm_dialogue(resource_path: String) -> void:
+	var dm := _dm_node()
+	if dm == null:
+		push_warning("MakerEvents: Dialogue Manager was the resolved dialogue provider but its autoload is missing — dialogue skipped.")
+		return
+	if not ResourceLoader.exists(resource_path):
+		push_warning("MakerEvents: dialogue resource '%s' not found — skipped." % resource_path)
+		return
+	var resource: Resource = load(resource_path)
+	var states: Array = [self]
+	if ProjectSettings.get_setting("maker_events/dialogue/dm_register_context", true) and dm.has_method("register_state_context"):
+		# Dialogue Manager 4: also reachable as `MakerEvents.get_switch(…)`.
+		dm.register_state_context("MakerEvents", self)
+	var balloon: Variant = null
+	if dm.has_method("show_dialogue_balloon"):
+		balloon = dm.show_dialogue_balloon(resource, "", states)
+	elif dm.has_method("show_example_dialogue_balloon"):
+		balloon = dm.show_example_dialogue_balloon(resource, "", states)
+	else:
+		push_warning("MakerEvents: this Dialogue Manager version has no balloon API — dialogue skipped.")
+		return
+	await dm.dialogue_ended
+
+
+# --- Provider: built-in text box -------------------------------------------
+
+## Format of a built-in dialogue file (plain text):
+##   speaker: text …
+##   [Do you want to open it?]
+##   ( Yes ) ( No )
+## Text lines show the box and wait for the accept action; a line in
+## brackets starts a choice, the "( … )" lines under it list the options and
+## the picked index lands in `choice_variable`.
+func _run_builtin_text(timeline_path: String) -> void:
+	var raw := _builtin_text_of(timeline_path)
+	if raw.strip_edges() == "":
+		push_warning("MakerEvents: built-in dialogue '%s' is empty — skipped." % timeline_path)
+		return
+	var lines := raw.split("\n", false)
+	var i := 0
+	while i < lines.size():
+		var trimmed: String = lines[i].strip_edges()
+		if trimmed == "":
+			i += 1
+			continue
+		if trimmed.begins_with("[") and trimmed.ends_with("]"):
+			var prompt := trimmed.substr(1, trimmed.length() - 2)
+			var options: Array = []
+			# Each following "( … )" line adds one option; a line may also
+			# pack several, e.g. "( Yes ) ( No )".
+			i += 1
+			while i < lines.size():
+				var opt_line: String = lines[i].strip_edges()
+				if opt_line.begins_with("(") and opt_line.contains(")"):
+					options.append_array(_parse_option_line(opt_line))
+					i += 1
+				else:
+					break
+			await _show_builtin_choice(prompt, options)
+			continue
+		var speaker := ""
+		var text := trimmed
+		var colon := trimmed.find(":")
+		if colon > 0:
+			var head := trimmed.substr(0, colon).strip_edges()
+			if head.is_valid_identifier() or head.length() <= 24:
+				speaker = head
+				text = trimmed.substr(colon + 1).strip_edges()
+		await _show_builtin_line(text, speaker)
+		i += 1
+
+
+func _builtin_text_of(path: String) -> String:
+	# Plain text file (.txt / raw) or a Dialogic-style resource with a "text"
+	# property — everything else is read as an empty dialogue.
+	if FileAccess.file_exists(path):
+		return FileAccess.get_file_as_string(path)
+	if ResourceLoader.exists(path):
+		var res: Resource = load(path)
+		if res != null and "text" in res:
+			return str(res.get("text"))
+	return ""
+
+
+func _show_builtin_line(text: String, speaker: String) -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 90
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	panel.offset_left = 16.0
+	panel.offset_right = -16.0
+	panel.offset_bottom = -16.0
+	panel.offset_top = -96.0
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	panel.add_child(margin)
+	var v := VBoxContainer.new()
+	margin.add_child(v)
+	if speaker != "":
+		var name_label := Label.new()
+		name_label.text = speaker
+		name_label.add_theme_font_size_override("font_size", 13)
+		name_label.modulate = Color(1, 1, 1, 0.7)
+		v.add_child(name_label)
+	var body := Label.new()
+	body.text = text
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.custom_minimum_size = Vector2(0, 34)
+	v.add_child(body)
+	var hint := Label.new()
+	hint.text = "▶ %s" % get_interact_action()
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hint.modulate = Color(1, 1, 1, 0.45)
+	v.add_child(hint)
+	layer.add_child(panel)
+	add_child(layer)
+	text_started.emit(text, speaker)
+	await _wait_for_accept()
+	text_finished.emit(text, speaker)
+	layer.queue_free()
+
+
+## Shows the prompt plus a row of option buttons; stores the picked index in
+## the global variable `choice_variable` (default "choice") and emits
+## `choice_made`.
+func _show_builtin_choice(prompt: String, options: Array) -> void:
+	if options.is_empty():
+		await _show_builtin_line(prompt, "")
+		return
+	var variable_name: String = ProjectSettings.get_setting("maker_events/dialogue/choice_variable", "choice")
+	var layer := CanvasLayer.new()
+	layer.layer = 90
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	panel.offset_left = 16.0
+	panel.offset_right = -16.0
+	panel.offset_bottom = -16.0
+	panel.offset_top = -110.0
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	panel.add_child(margin)
+	var v := VBoxContainer.new()
+	margin.add_child(v)
+	var label := Label.new()
+	label.text = prompt
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(label)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	var picked := [ -1 ]
+	for idx in options.size():
+		var btn := Button.new()
+		btn.text = str(options[idx])
+		btn.pressed.connect(func() -> void: picked[0] = idx)
+		row.add_child(btn)
+	layer.add_child(panel)
+	add_child(layer)
+	text_started.emit(prompt, "")
+	while picked[0] == -1 and is_inside_tree():
+		await get_tree().process_frame
+	set_variable(variable_name, picked[0])
+	choice_made.emit(variable_name, picked[0])
+	text_finished.emit(prompt, "")
+	layer.queue_free()
+
+
+func _wait_for_accept() -> void:
+	# Edge-detect the pressed state ourselves: awaiting process_frame resumes
+	# mid-frame, where is_action_just_pressed can already be consumed by the
+	# input singleton's frame counter — held-state sampling is race-free.
+	var was_down := false
+	while is_inside_tree():
+		await get_tree().process_frame
+		var down: bool = Input.is_action_pressed("ui_accept") \
+				or Input.is_action_pressed(get_interact_action()) \
+				or Input.is_key_pressed(KEY_ENTER) or Input.is_key_pressed(KEY_SPACE)
+		if was_down and not down:
+			break  # released → accept
+		was_down = down
+
+
+## Splits "( Yes ) ( No )" into ["Yes", "No"] — one entry per parenthesis pair.
+func _parse_option_line(line: String) -> Array:
+	var out: Array = []
+	var rest := line
+	while rest.begins_with("(") or rest.strip_edges().begins_with("("):
+		var trimmed := rest.strip_edges()
+		if not trimmed.begins_with("("):
+			break
+		var close := trimmed.find(")")
+		if close < 0:
+			break
+		out.append(trimmed.substr(1, close - 1).strip_edges())
+		rest = trimmed.substr(close + 1)
+	return out
 
 
 ## One-way mirror: MakerEvents state → Dialogic variables with `me_` prefix,

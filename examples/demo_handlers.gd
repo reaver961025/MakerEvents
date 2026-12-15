@@ -1,10 +1,12 @@
 extends Node
-## Demo action handlers — the plug & play layer of MakerEvents.
+## Demo action handlers — OPTIONAL since MakerEvents 1.2.0.
 ##
-## MakerEvents ships NO gameplay implementations. Your game registers
-## handlers and decides how every world-facing action actually works.
-## This little autoload is the demo's take on them: replace it with your own
-## systems (your audio manager, your cutscene rig, your scene router…).
+## The runtime now ships default handlers (MEDefaultHandlers) so sounds,
+## music, movement, transfers and screen effects work out of the box.
+## This autoload still exists to show the plug & play layer in action:
+## every handler registered here REPLACES the corresponding default.
+## Delete this file (and its autoload entry in project.godot) to run the
+## demo on pure defaults — or keep it as a reference for your own handlers.
 
 const FADE_LAYER_SCENE := preload("res://examples/fade_layer.gd")
 

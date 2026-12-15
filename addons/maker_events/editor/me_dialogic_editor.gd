@@ -18,6 +18,7 @@ var _code: CodeEdit
 var _path_edit: LineEdit
 var _save_button: Button
 var _status: Label
+var _provider_badge: Label
 var _dirty := false
 var _updating := false
 
@@ -42,11 +43,18 @@ func _init() -> void:
 	add_child(path_row)
 
 	var title := Label.new()
-	title.text = "Dialogic Timeline"
+	title.text = "Dialogue"
 	path_row.add_child(title)
 
+	# Which system will run this file at runtime (Dialogic 2 / Dialogue
+	# Manager / built-in box), so the author writes the right syntax.
+	_provider_badge = Label.new()
+	_provider_badge.add_theme_font_size_override("font_size", 11)
+	path_row.add_child(_provider_badge)
+	_update_provider_badge("")
+
 	_path_edit = LineEdit.new()
-	_path_edit.placeholder_text = "res://dialogic/timelines/….dtl  (empty = not created yet)"
+	_path_edit.placeholder_text = "res://dialogic/timelines/….dtl  ·  .txt for the built-in box  ·  .dialogue for Dialogue Manager"
 	_path_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_path_edit.text_changed.connect(_on_path_edited)
 	path_row.add_child(_path_edit)
@@ -112,7 +120,25 @@ func show_timeline(command: MEShowTimelineCommand) -> void:
 	_command = command
 	visible = true
 	_path_edit.text = command.timeline_path
+	_update_provider_badge(command.timeline_path)
 	reload_from_disk()
+
+
+## Which runtime provider would run this file right now: pinned by project
+## setting, or inferred from the file extension when set to "auto".
+func _update_provider_badge(path: String) -> void:
+	var pinned: String = ProjectSettings.get_setting("maker_events/dialogue/provider", "auto")
+	var label := "auto"
+	if path.ends_with(".dtl"):
+		label = "Dialogic 2"
+	elif path.ends_with(".dialogue"):
+		label = "Dialogue Manager"
+	elif path.ends_with(".txt"):
+		label = "built-in text box"
+	if pinned != "auto":
+		label = "%s (pinned: %s)" % [label, pinned]
+	_provider_badge.text = "· runs via %s" % label
+	_provider_badge.modulate = Color(1, 1, 1, 0.55)
 
 
 func reload_from_disk() -> void:
@@ -163,6 +189,7 @@ func _on_path_edited(text: String) -> void:
 		MEEditorUtil.save_timeline_text(_command.timeline_path, _code.text)
 	_command.timeline_path = text
 	_dirty = false
+	_update_provider_badge(text)
 	reload_from_disk()
 
 

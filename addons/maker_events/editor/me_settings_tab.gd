@@ -2,13 +2,19 @@
 class_name MESettingsTab
 extends VBoxContainer
 ## Settings view of the MakerEvents section: the plugin's project settings,
-## the Dialogic 2 integration status and plugin info — everything that used to
-## be scattered (Project Settings, tool menu dialogs) in one dedicated place.
+## the dialogue provider selection, the default-handlers switch, the
+## integration status (Dialogic 2 / Dialogue Manager / built-in) and plugin
+## info — everything that used to be scattered in one dedicated place.
+
+const PROVIDERS := ["auto", "dialogic", "dialogue_manager", "builtin"]
 
 var _interact_edit: LineEdit
 var _common_path_edit: LineEdit
 var _globals_path_edit: LineEdit
 var _mirror_check: CheckBox
+var _defaults_check: CheckBox
+var _provider_option: OptionButton
+var _choice_var_edit: LineEdit
 var _status_box: VBoxContainer
 
 
@@ -45,12 +51,41 @@ func _init() -> void:
 	_globals_path_edit.text_submitted.connect(_save_setting.bind("maker_events/globals_path"))
 	left.add_child(_globals_path_edit)
 
+	# --- Dialogue provider ---
+	left.add_child(_make_hint("Dialogue provider — which system runs dialogue:"))
+	_provider_option = OptionButton.new()
+	_provider_option.focus_mode = Control.FOCUS_NONE
+	var current_provider: int = PROVIDERS.find(_setting("maker_events/dialogue/provider", "auto"))
+	var resolved := _resolved_provider_label()
+	for i in PROVIDERS.size():
+		var label: String = PROVIDERS[i]
+		if i == 0:
+			label = "auto  (→ %s)" % resolved
+		_provider_option.add_item(label, i)
+	_provider_option.selected = current_provider if current_provider >= 0 else 0
+	_provider_option.item_selected.connect(_save_provider)
+	left.add_child(_provider_option)
+
+	left.add_child(_make_hint("Built-in choices store the picked index in this variable:"))
+	_choice_var_edit = LineEdit.new()
+	_choice_var_edit.text = _setting("maker_events/dialogue/choice_variable", "choice")
+	_choice_var_edit.text_submitted.connect(_save_setting.bind("maker_events/dialogue/choice_variable"))
+	left.add_child(_choice_var_edit)
+
 	left.add_child(_make_hint("Mirror switches/variables into Dialogic's VAR subsystem:"))
 	_mirror_check = CheckBox.new()
 	_mirror_check.text = "enabled  (Dialogic sees {me_switch_name} variables)"
 	_mirror_check.button_pressed = bool(ProjectSettings.get_setting("maker_events/dialogic/mirror_state", true))
 	_mirror_check.toggled.connect(_save_mirror)
 	left.add_child(_mirror_check)
+
+	# --- Default handlers ---
+	left.add_child(_make_hint("Ready-made handlers for sounds, music, movement, transfers and screen effects:"))
+	_defaults_check = CheckBox.new()
+	_defaults_check.text = "enabled  (your own registered handlers always win)"
+	_defaults_check.button_pressed = bool(ProjectSettings.get_setting("maker_events/runtime/default_handlers", true))
+	_defaults_check.toggled.connect(_save_defaults)
+	left.add_child(_defaults_check)
 
 	var open_row := HBoxContainer.new()
 	open_row.add_theme_constant_override("separation", 6)
@@ -97,12 +132,38 @@ func _save_mirror(on: bool) -> void:
 	ProjectSettings.save()
 
 
+func _save_defaults(on: bool) -> void:
+	ProjectSettings.set_setting("maker_events/runtime/default_handlers", on)
+	ProjectSettings.save()
+
+
+func _save_provider(index: int) -> void:
+	ProjectSettings.set_setting("maker_events/dialogue/provider", PROVIDERS[index])
+	ProjectSettings.save()
+	_refresh_status()
+
+
+## What the runtime would use right now, following the same order it does.
+func _resolved_provider_label() -> String:
+	if ProjectSettings.has_setting("autoload/Dialogic"):
+		return "Dialogic 2"
+	if ProjectSettings.has_setting("autoload/DialogueManager"):
+		return "Dialogue Manager"
+	return "built-in text box"
+
+
 func _refresh_status() -> void:
 	_clear_children(_status_box)
-	_status_row(_status_box, "Dialogic 2", "installed — timelines & characters available" if MEEditorUtil.dialogic_installed() else "not installed (optional)", MEEditorUtil.dialogic_installed())
-	var timelines := MEEditorUtil.timeline_identifiers().size() if MEEditorUtil.dialogic_installed() else 0
-	_status_row(_status_box, "Timelines", str(timelines), timelines > 0)
-	var characters := MEEditorUtil.character_names().size() if MEEditorUtil.dialogic_installed() else 0
+	var dialogic := ProjectSettings.has_setting("autoload/Dialogic")
+	var dm := ProjectSettings.has_setting("autoload/DialogueManager")
+	_status_row(_status_box, "Dialogic 2", "installed" if dialogic else "not installed (optional)", dialogic)
+	_status_row(_status_box, "Dialogue Manager", "installed" if dm else "not installed (optional)", dm)
+	_status_row(_status_box, "Built-in text box", "always available", true)
+	var resolved: String = _resolved_provider_label()
+	_status_row(_status_box, "Active dialogue provider", resolved, true)
+	var timelines := MEEditorUtil.timeline_identifiers().size() if dialogic else 0
+	_status_row(_status_box, "Dialogic timelines", str(timelines), timelines > 0)
+	var characters := MEEditorUtil.character_names().size() if dialogic else 0
 	_status_row(_status_box, "Dialogic characters", str(characters), characters > 0)
 	var globals := MEEditorUtil.load_globals()
 	var switches: int = globals.switches.size() if globals != null else 0
@@ -111,6 +172,8 @@ func _refresh_status() -> void:
 	var common := MEEditorUtil.load_common_events()
 	var commons: int = common.events.size() if common != null else 0
 	_status_row(_status_box, "Common events", str(commons), commons > 0)
+	var defaults_on := bool(ProjectSettings.get_setting("maker_events/runtime/default_handlers", true))
+	_status_row(_status_box, "Default handlers", "enabled (overridable)" if defaults_on else "disabled — your game owns every action", defaults_on)
 
 
 func _status_row(parent: Control, label_text: String, value: String, ok: bool) -> void:
@@ -133,12 +196,12 @@ func _status_row(parent: Control, label_text: String, value: String, ok: bool) -
 
 func _build_about(parent: VBoxContainer) -> void:
 	var version := Label.new()
-	version.text = "MakerEvents 1.1.0 — RPG Maker MV-style events for Godot 4.7+"
+	version.text = "MakerEvents 1.2.0 — RPG Maker MV-style events for Godot 4.7+"
 	version.modulate = Color(1, 1, 1, 0.7)
 	version.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	parent.add_child(version)
 	var body := Label.new()
-	body.text = "100 % resource-based and plug & play: events with pages, conditions, switches, variables and a command list, with deep Dialogic 2 integration. Your game decides how every action executes via registered handlers."
+	body.text = "100 % resource-based: events with pages, conditions, switches, variables and a command list. Works out of the box with default handlers (overridable), talks to Dialogic 2, Dialogue Manager or its built-in text box, and ships an MCP server so AI agents can build events."
 	body.modulate = Color(1, 1, 1, 0.5)
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	parent.add_child(body)
@@ -147,8 +210,8 @@ func _build_about(parent: VBoxContainer) -> void:
 	repo.uri = "https://github.com/reaver961025/MakerEvents"
 	parent.add_child(repo)
 	var docs := LinkButton.new()
-	docs.text = "docs/ARCHITECTURE.md — how the layers fit together"
-	docs.uri = "https://github.com/reaver961025/MakerEvents/blob/main/docs/ARCHITECTURE.md"
+	docs.text = "docs/ — ARCHITECTURE.md · MCP.md (AI agent integration) · AGENT_API.md"
+	docs.uri = "https://github.com/reaver961025/MakerEvents/blob/main/docs/MCP.md"
 	parent.add_child(docs)
 
 
