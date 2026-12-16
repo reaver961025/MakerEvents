@@ -196,12 +196,12 @@ func _status_row(parent: Control, label_text: String, value: String, ok: bool) -
 
 func _build_about(parent: VBoxContainer) -> void:
 	var version := Label.new()
-	version.text = "MakerEvents 1.2.0 — RPG Maker MV-style events for Godot 4.7+"
+	version.text = "MakerEvents 1.2.1 — RPG Maker MV-style events for Godot 4.7+"
 	version.modulate = Color(1, 1, 1, 0.7)
 	version.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	parent.add_child(version)
 	var body := Label.new()
-	body.text = "100 % resource-based: events with pages, conditions, switches, variables and a command list. Works out of the box with default handlers (overridable), talks to Dialogic 2, Dialogue Manager or its built-in text box, and ships an MCP server so AI agents can build events."
+	body.text = "100 % resource-based: events with pages, conditions, switches, variables and a command list. Works out of the box with default handlers (overridable), talks to Dialogic 2, Dialogue Manager or its built-in text box, and exposes MEAgentAPI so external tools and AI agents can build events."
 	body.modulate = Color(1, 1, 1, 0.5)
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	parent.add_child(body)
@@ -210,8 +210,8 @@ func _build_about(parent: VBoxContainer) -> void:
 	repo.uri = "https://github.com/reaver961025/MakerEvents"
 	parent.add_child(repo)
 	var docs := LinkButton.new()
-	docs.text = "docs/ — ARCHITECTURE.md · MCP.md (AI agent integration) · AGENT_API.md"
-	docs.uri = "https://github.com/reaver961025/MakerEvents/blob/main/docs/MCP.md"
+	docs.text = "docs/ — ARCHITECTURE.md · AGENT_API.md (AI agent integration)"
+	docs.uri = "https://github.com/reaver961025/MakerEvents/blob/main/docs/AGENT_API.md"
 	parent.add_child(docs)
 
 

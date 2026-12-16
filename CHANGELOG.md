@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.2.1 — 2026-12-16
+
+The agent integration becomes **one GDScript object**: `MEAgentAPI` now
+exposes the full project-editing surface directly, and the addon ships no
+server of its own — external MCP servers call these methods.
+
+- **`MEAgentAPI` expanded to full CRUD** (same `{ok, error, …}` envelopes):
+  - scenes/events: `get_event`, `set_event`, `delete_event`, `add_page`,
+    `remove_page`, `set_page`, `add_command`, `update_command`,
+    `remove_command`, `move_command`, `add_condition`, `remove_condition`;
+  - common events: `get_common_event`, `delete_common_event`,
+    `rename_common_event`, `add/update/remove/move_common_command`;
+  - runtime state: `get_state`, `set/get_switch`, `set/get_variable`,
+    `reset_state`, `start_event` (runs an event of the current scene);
+  - specs accept nested `then`/`else` command arrays and condition specs,
+    with JSON-friendly coercion (`{x,y}` → Vector2, `"#rrggbb"` → Color,
+    enum names like `"OFF"`, resource paths); unknown parameters are
+    rejected with clear errors.
+- **`MakerEvents.agent`**: the runtime exposes a stable `MEAgentAPI`
+  instance (`get_agent()`), so tools and MCP servers have one entry point:
+  `MakerEvents.agent.create_event(...)`.
+- **Removed** `me_mcp_bridge.gd` and `mcp_server.py` — use any external MCP
+  integration on top of the API (see `docs/AGENT_API.md`).
+- **New test battery** `tests/agent_api_test.tscn` (90 checks, headless):
+  schema discovery, full scene/event/page/command/condition CRUD against
+  real files, common-event round-trips, globals, dialogue files, live state
+  and an event run through `start_event`.
+- Docs: `docs/AGENT_API.md` is now the single reference; README and
+  architecture updated.
+
 ## 1.2.0 — 2026-12-15
 
 MakerEvents now **works out of the box and stays plug & play**, talks to

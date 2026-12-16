@@ -30,8 +30,10 @@ orchestrates commands; *your game* decides how every action actually executes
 │  text box), save_data()                                      │
 ├──────────────────────────────────────────────────────────────┤
 │  AGENT API (addons/maker_events/api)                         │
-│  MEAgentAPI (typed facade) · me_mcp_bridge.gd (JSON-lines)   │
-│  · mcp_server.py (MCP JSON-RPC over stdio, 16 tools)         │
+│  MEAgentAPI — one GDScript object exposing the project-      │
+│  editing surface (events, pages, commands, conditions,       │
+│  common events, globals, dialogue files, validation)         │
+│  External MCP servers / tools call these methods directly    │
 ├──────────────────────────────────────────────────────────────┤
 │  YOUR GAME (plug & play layer)                               │
 │  Registers handlers: play_sound, move_player, transfer, ...  │
@@ -112,26 +114,30 @@ provider — the first that applies:
 
 `Project Settings → maker_events/dialogue/provider` pins one
 (`auto` default; resolution order above). `resolve_dialogue_provider()`
-reports the live answer. The file extension drives the editor badge and the
-MCP docs: `.dtl` for Dialogic, `.dialogue` for Dialogue Manager, `.txt` for
+reports the live answer. The file extension drives the editor badge:
+`.dtl` for Dialogic, `.dialogue` for Dialogue Manager, `.txt` for
 the built-in box.
 
-## Agent API (MCP)
+## Agent API
 
-External tools talk to the project through three small pieces under
-`addons/maker_events/api/`:
+`addons/maker_events/api/me_agent_api.gd` (`MEAgentAPI`) is **one GDScript
+object** exposing the project-editing surface external tools need: project
+scanning, event/page/command/condition CRUD (nested If branches included),
+common events, switches & variables, dialogue file I/O, scene linting and
+the live runtime state. Every method returns an `{ok, error, …}` envelope,
+so callers never need exception handling.
 
-- **`MEAgentAPI`** — the typed facade: project scanning, event/common-event
-  creation, globals CRUD, dialogue file I/O, scene linting. Every mutating
-  method returns an `{ok, error, …}` envelope.
-- **`me_mcp_bridge.gd`** — JSON-lines over stdin/stdout, one request per
-  line, running inside `godot --headless`.
-- **`mcp_server.py`** — the MCP server (JSON-RPC 2.0 over stdio, Python
-  standard library only) exposing 16 tools. Each call spawns a fresh
-  headless Godot with the bridge and exits — stateless, no daemon.
+- In-game or in-editor: `MakerEvents.agent` (a stable instance created by
+  the autoload) or `MEAgentAPI.new()`.
+- Headless tooling: `MEAgentAPI.new()` works in `godot --headless` runs —
+  file operations work without the autoload; state methods report a clear
+  error when it is absent.
+- Available classes and their parameters are discoverable at runtime via
+  `list_commands()` / `list_conditions()`, which is how external agents
+  build valid command specs.
 
-See [MCP.md](MCP.md) for setup and [AGENT_API.md](AGENT_API.md) for the
-GDScript-level reference.
+External MCP servers simply wrap these calls; the addon ships no server of
+its own. See [AGENT_API.md](AGENT_API.md) for the full reference.
 
 ## Dialogic 2 integration
 

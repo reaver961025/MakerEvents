@@ -80,6 +80,7 @@ func _ready() -> void:
 	randomize()
 	if use_default_handlers():
 		install_default_handlers()
+	get_agent()
 
 
 # === DEFAULT HANDLERS ======================================================
@@ -121,6 +122,23 @@ func remove_default_handlers() -> void:
 	_defaults.uninstall(self)
 	_defaults.queue_free()
 	_defaults = null
+
+
+# === AGENT API =============================================================
+
+const AGENT_API_SCRIPT := "res://addons/maker_events/api/me_agent_api.gd"
+
+## Stable MEAgentAPI instance — the project-editing surface external tools
+## and AI agents call (see addons/maker_events/api/me_agent_api.gd).
+## Usage: `MakerEvents.agent.create_event(...)` or `MEAgentAPI.new()`.
+var agent: RefCounted = null
+
+
+## The agent API, created on first use when not initialized in _ready().
+func get_agent() -> RefCounted:
+	if agent == null:
+		agent = load(AGENT_API_SCRIPT).new(self)
+	return agent
 
 
 # === STATE ==================================================================

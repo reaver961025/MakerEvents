@@ -1,129 +1,146 @@
-# MakerEvents — Agent API reference (GDScript)
+# MakerEvents — Agent API reference (`MEAgentAPI`)
 
-`MEAgentAPI` (`addons/maker_events/api/me_agent_api.gd`) is the typed facade
-external tools use to inspect and edit a project. The MCP server and the
-JSON-lines bridge are thin wrappers around it; you can also call it
-straight from GDScript (CI checks, custom tooling, editor plugins).
+`addons/maker_events/api/me_agent_api.gd` (`class_name MEAgentAPI`) is the
+single object external tools use to inspect and edit a project's MakerEvents
+data: events, pages, commands (nested If branches included), conditions,
+common events, the switches/variables database, dialogue files, scene
+validation and the live runtime state.
 
-All mutating methods return the same envelope, so callers never need
-try/catch:
-
-```gdscript
-{ "ok": bool, "error": String /* only when ok == false */, ...result }
-```
+It is designed to be the integration point for **any** external MCP server
+or tool: drive it from GDScript and JSON-encode the results — no bridge or
+server ships with the addon.
 
 ## Construction
 
 ```gdscript
-var api := MEAgentAPI.new()          # finds the MakerEvents autoload lazily
-var api := MEAgentAPI.new(my_node)   # or pass the runtime explicitly
+var api := MakerEvents.agent       # stable instance on the autoload
+var api := MEAgentAPI.new()        # standalone (resolves the autoload lazily)
+var api := MEAgentAPI.new(my_node) # explicit runtime reference
 ```
 
-In `godot --headless --script` sessions there is no autoload; the API still
-works for everything that reads project files (runtime state calls simply
-report empty values).
+In `godot --headless` runs started with `--script` the autoload is **not**
+loaded: every file-based method (scenes, common events, globals database,
+dialogue files, validation) still works, while live-state methods
+(`get_state`, `start_event`, …) return a clear `ok: false` envelope. Run a
+scene instead when you need live state.
+
+## Envelope
+
+Every mutating/reading method returns:
+
+```gdscript
+{ "ok": true,  ...result fields }
+{ "ok": false, "error": "human readable reason" }
+```
+
+## Command & condition specs
+
+Authoring methods take specs — plain dictionaries discoverable through
+`list_commands()` / `list_conditions()`:
+
+```gdscript
+{"class": "MESwitchCommand", "parameters": {"switch_name": "chest_opened", "mode": "ON"}}
+```
+
+- Nested branches: `MEIfCommand` accepts `"then"` / `"else"` arrays of
+  command specs, and its `"condition"` is a condition spec:
+  ```gdscript
+  {"class": "MEIfCommand", "parameters": {
+      "condition": {"class": "MESwitchCondition", "parameters": {"switch_name": "met_elder", "expected": true}},
+      "then": [{"class": "MEShowTimelineCommand", "parameters": {"timeline_path": "res://dialogic/timelines/hello.dtl"}}],
+  }}
+  ```
+- Values are coerced from JSON shapes: `{x, y}` → `Vector2`,
+  `"#rrggbb"` → `Color`, strings → resources/`NodePath`s, enum **names**
+  (`"OFF"`) or ints for hinted enums, booleans from `"true"/"false"`.
+  Unknown parameters are rejected with a clear error.
 
 ## Methods
 
-### Inspection
-
+### Status & schema
 - `get_status() -> Dictionary` — versions, dialogue addon availability,
   resolved dialogue provider, default handlers flag, key paths.
-- `list_scenes() -> Dictionary` — every scene with MEEvent nodes.
-- `get_scene(path: String) -> Dictionary` — full event/page/command description.
-- `describe_event(event: Node) -> Dictionary` — same, for a live node.
-- `describe_page(page: MEEventPage) -> Dictionary` — trigger, conditions,
-  command summaries, on-finish settings.
-- `list_commands() -> Dictionary` — the installed command classes with
-  `parameters` (name, type, default, enum hints) for building specs.
-- `list_conditions() -> Dictionary` — the condition classes, same shape.
-- `validate_scene(path: String) -> Dictionary` — structural lint; returns
-  `issues: Array[String]` and `issue_count`.
+- `list_commands() -> Dictionary` — every command class with `parameters`
+  (name, type, default, enum hints).
+- `list_conditions() -> Dictionary` — every condition class, same shape.
 
-### Switches & variables
+### Scenes & events (read)
+- `list_scenes()` — scenes containing `MEEvent` nodes.
+- `get_scene(path)` — full description of every event in the scene.
+- `get_event(scene_path, event_ref)` — one event by `event_id` **or** node
+  name; pages include triggers, conditions and full command parameters.
+- `describe_event(event)` / `describe_page(page)` / `describe_command(cmd)`
+  — the same shapes for live nodes.
 
-- `list_globals() -> Dictionary` — database names + runtime values.
-- `upsert_global(kind: String, name: String, value: Variant = null) -> Dictionary`
-  — `kind` is `"switch"` (bool) or `"variable"`; registers idempotently,
-  creates the `.tres` when missing, optionally sets the value.
-- `delete_global(kind: String, name: String) -> Dictionary`
+### Scenes & events (write)
+All write methods save the scene through `PackedScene.pack()` +
+`ResourceSaver` (the editor's own serializers — never text surgery). Review
+diffs before committing; property order may be normalized.
+- `create_event(scene_path, event_id := "", position := null)` — adds an
+  `MEEvent` node; duplicate ids are rejected.
+- `delete_event(scene_path, event_ref)`
+- `set_event(scene_path, event_ref, props)` — `event_id`, `position {x, y}`.
+- `add_page(scene_path, event_ref, props)` — `page_name`, `trigger`
+  (name or int), `through`, `on_finish_self_switch` (None/A–D),
+  `on_finish_switch`, `on_finish_switch_mode` (ON/OFF/Toggle). Returns
+  `page_index`.
+- `remove_page(scene_path, event_ref, page_index)`
+- `set_page(scene_path, event_ref, page_index, props)`
+- `add_command(scene_path, event_ref, page_index, spec, position := -1)`
+  — returns the insert `index`.
+- `update_command(scene_path, event_ref, page_index, command_index, params)`
+  — partial update; `"then"`/`"else"` spec arrays replace whole branches.
+- `remove_command(...)`, `move_command(..., from_index, to_index)`
+- `add_condition(scene_path, event_ref, page_index, spec, position := -1)`,
+  `remove_condition(..., condition_index)`
+
+Out-of-range indices and invalid enum values return `ok: false` errors.
 
 ### Common events
+- `list_common_events()`, `get_common_event(name)` (full detail)
+- `create_common_event(name, commands := [], trigger := "Action Button")`
+- `delete_common_event(name)`, `rename_common_event(old_name, new_name)`
+- `add_common_command(name, spec, position := -1)`,
+  `update_common_command(name, command_index, params)`,
+  `remove_common_command(name, command_index)`,
+  `move_common_command(name, from_index, to_index)`
 
-- `list_common_events() -> Dictionary`
-- `create_common_event(name: String, commands: Array = [], trigger: String = "Action Button") -> Dictionary`
-  — `commands` is an array of specs:
-  `{ "class": "MEShowTimelineCommand", "parameters": { "timeline_path": "res://dialogic/timelines/x.dtl" } }`
+The file is the project setting `maker_events/common_events_path`; it is
+created on first write.
 
-### Scene editing
+### Switches & variables (database)
+- `list_globals()` — declared names + current runtime values.
+- `upsert_global(kind, name, value := null)` — `kind` `"switch"`/`"variable"`;
+  idempotent; creates the `.tres` when missing; optional live value.
+- `delete_global(kind, name)`
 
-- `create_event(scene_path: String, event_id: String = "", position: Variant = null) -> Dictionary`
-  — adds an `MEEvent` node (position `{x, y}` or `Vector2`) and saves the
-  scene through `PackedScene.pack()` + `ResourceSaver`. Repacking keeps
-  every other node intact; review the diff before committing, as node
-  property order may be normalized.
+### Runtime state (needs the autoload)
+- `get_state()` — full `save_data()` snapshot + `busy`.
+- `set_switch` / `get_switch` / `set_variable` / `get_variable`
+- `reset_state()`
+- `start_event(event_ref)` — triggers an event of the **current scene** like
+  an Action Button press; poll `get_state().busy` until it finishes.
 
 ### Dialogue files
+- `list_timelines()` — `.dtl` files under `res://dialogic/timelines/`.
+- `read_timeline(path)` — `{ok, path, text}`.
+- `write_timeline(path, text)` — `.dtl` (Dialogic 2), `.txt` (built-in text
+  box) or `.dialogue` (Dialogue Manager); `res://` only, directories created.
 
-- `list_timelines() -> Dictionary`
-- `read_timeline(path: String) -> Dictionary` — `{ ok, path, text }`
-- `write_timeline(path: String, text: String) -> Dictionary` — accepts
-  `.dtl` (Dialogic 2), `.txt` (built-in text box) and `.dialogue`
-  (Dialogue Manager); creates directories as needed.
-
-### Runtime state
-
-- `get_runtime() -> Node` — the autoload, when one is in the tree.
-- Directly through the runtime once you have it:
-  `get_switch/set_switch/get_variable/set_variable/run_page_once/...`
-  (see the class docs on the `MakerEvents` autoload).
-
-## Command spec parameters (quick table)
-
-Classes and their most useful `parameters` keys — full list with types and
-defaults via `list_commands()`:
-
-| Class | Parameters |
-| --- | --- |
-| `MEShowTimelineCommand` | `timeline_path`, `wait_for_end` |
-| `MESwitchCommand` | `switch_name`, `mode` (ON/OFF/Toggle) |
-| `MESelfSwitchCommand` | `self_switch` (A–D), `mode` |
-| `MEVariableCommand` | `variable_name`, `op` (= += -= *= /= %=), `source` (Value/Variable/Random), `value`, `operand_variable`, `random_min/max` |
-| `MEIfCommand` | `condition` (nested spec), `then_commands`, `else_commands` |
-| `MELabelCommand` / `MEJumpLabelCommand` | `label_name` |
-| `MEWaitCommand` | `seconds` |
-| `MEPlaySoundCommand` | `stream` (path), `volume_db`, `pitch`, `bus`, `wait_for_end` |
-| `MEPlayMusicCommand` / `MEStopMusicCommand` | `stream`, `fade`, `wait_for_end` |
-| `MEMovePlayerCommand` / `MEMoveEventCommand` | `target_position` `{x,y}`, `teleport`, `facing`, `target_path` (event only), `wait_for_end` |
-| `MESetDirectionCommand` | `target`, `target_path`, `direction` |
-| `METransferPlayerCommand` | `scene_path`, `spawn_point`, `facing`, `use_fade`, `fade_time` |
-| `MEScreenCommand` | `effect` (0–3), `color`, `duration`, `strength`, `wait_for_end` |
-| `MECallCommonEventCommand` | `common_event` (name) |
-| `MECallMethodCommand` | `target`, `target_path`, `method`, `arguments` |
-| `MEEmitSignalCommand` | `signal_name`, `arguments` |
-| `MECommentCommand` | `text` |
-
-Enum-typed int parameters (`op`, `effect`, `target`…) match the enums in
-each command's source file.
-
-## JSON-lines bridge protocol
-
-`me_mcp_bridge.gd` reads one JSON object per stdin line and answers with
-one JSON line on stdout (engine noise goes to stderr):
-
-```json
-{"id": "1", "method": "get_status", "params": {}}
-{"id": "1", "ok": true, "result": {"ok": true, "version": "1.2.0", …}}
-```
-
-Methods mirror the API 1:1; `list_methods` enumerates them and
-`{"method": "shutdown"}` exits the process. The bridge prints
-`{"bridge_ready": true}` first — wait for it before pipelining requests.
+### Validation
+- `validate_scene(path)` — structural lint: empty `event_id`s, null
+  pages/commands/conditions, automatic pages without an escape switch.
+  Returns `issues: Array[String]` + `issue_count`.
 
 ## Testing
 
-- `tests/compile_check.gd` — every script parses and instantiates.
-- `tests/runtime_test.tscn` — runtime behaviour, including default
-  handlers and the built-in dialogue box.
-- The MCP layer is exercised end-to-end by driving `mcp_server.py` over
-  stdio (handshake, 16 tools, error paths) against a real headless Godot.
+```bash
+godot --headless --path . --script res://tests/compile_check.gd   # 76 checks
+godot --headless --path . res://tests/runtime_test.tscn           # 51 checks
+godot --headless --path . res://tests/agent_api_test.tscn         # 90 checks
+```
+
+`tests/agent_api_test.gd` exercises the whole surface against real files in
+`user://` (schema discovery, scene/event/page/command/condition CRUD,
+common events incl. nested If specs, globals, dialogue round-trips, state
+and a live event run).

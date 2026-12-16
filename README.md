@@ -7,13 +7,13 @@
 > **RPG Maker MV–style events for Godot 4.7+** — pages, switches, variables and a
 > command list edited from a custom RPG Maker MV interface, with deep
 > **Dialogic 2** integration, **Dialogue Manager** support, a built-in
-> dialogue box, ready-made default handlers and an **MCP server** for AI
+> dialogue box, ready-made default handlers and an **Agent API** for AI
 > agents. 100 % resource-based and plug & play: your game decides *how*
 > every action executes.
 
 **Español** · [English](#english) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
-License: [MIT](LICENSE) · Works with: Godot **4.7+** (tested on 4.7.2) · Optional dialogue: [Dialogic 2](https://github.com/dialogic-godot/dialogic) (2.0-alpha, Godot 4.5+) · [Dialogue Manager](https://github.com/nathanhoad/godot_dialogue_manager) (v4) · [MCP para agentes IA](docs/MCP.md)
+License: [MIT](LICENSE) · Works with: Godot **4.7+** (tested on 4.7.2) · Optional dialogue: [Dialogic 2](https://github.com/dialogic-godot/dialogic) (2.0-alpha, Godot 4.5+) · [Dialogue Manager](https://github.com/nathanhoad/godot_dialogue_manager) (v4) · [Agent API para agentes IA](docs/AGENT_API.md)
 
 ---
 
@@ -72,11 +72,14 @@ pestaña dedicada en el panel inferior del editor, con tema visual propio.
   automático de tus switches/variables en Dialogic (`{me_gate_open}`).
   Con **Dialogue Manager** el runtime se registra como contexto de estado:
   sus condiciones/mutaciones llaman `MakerEvents.get_switch("…")` directamente.
-- **API para agentes de IA (MCP)**: el addon incluye un **servidor MCP**
-  (`addons/maker_events/api/mcp_server.py`, solo librería estándar) con 16
-  herramientas para que un agente (Claude, Cursor…) inspeccione escenas, cree
-  eventos y eventos comunes, gestione switches/variables, escriba diálogos y
-  valide escenas contra tu proyecto real — véase [docs/MCP.md](docs/MCP.md).
+- **API para agentes de IA (`MEAgentAPI`)**: un único objeto GDScript
+  (`addons/maker_events/api/me_agent_api.gd`, también en
+  `MakerEvents.agent`) expone métodos para inspeccionar y modificar el addon
+  directamente: CRUD de eventos/páginas/comandos/condiciones, eventos
+  comunes, switches y variables, archivos de diálogo y validación de
+  escenas — cada método devuelve `{ok, error, …}`. Ideal para integrarlo
+  desde cualquier servidor MCP externo o herramienta: véase
+  [docs/AGENT_API.md](docs/AGENT_API.md).
 - **Eventos comunes** compartidos (`MECommonEvents`) y bases de datos globales
   (`MEGlobals`), como el database de MV.
 - **Guardado fácil**: `MakerEvents.save_data()` devuelve un diccionario apto
@@ -189,23 +192,26 @@ El **badge del editor** ("runs via …") te dice en todo momento qué sistema
 ejecutará el archivo según su extensión (`.dtl` / `.dialogue` / `.txt`) y el
 ajuste del proveedor.
 
-### Agentes de IA (MCP)
+### Agentes de IA (`MEAgentAPI`)
 
-MakerEvents incluye un **servidor MCP** para que un agente de IA edite tus
-eventos directamente sobre el proyecto:
+Un único objeto expone la API completa para herramientas externas (servidores
+MCP de terceros, editores, CI). En GDScript:
 
-```json
-{ "mcpServers": { "makerevents": {
-    "command": "python3",
-    "args": ["/ruta/addons/maker_events/api/mcp_server.py",
-             "--project", "/ruta/tu/proyecto"] } } }
+```gdscript
+var api := MakerEvents.agent          # o MEAgentAPI.new()
+api.create_event("res://levels/forest.tscn", "ev_chest", {"x": 320, "y": 180})
+api.add_page("res://levels/forest.tscn", "ev_chest", {"trigger": "Action Button"})
+api.add_command("res://levels/forest.tscn", "ev_chest", 0, {
+    "class": "MESwitchCommand",
+    "parameters": {"switch_name": "chest_opened", "mode": "ON"},
+})
+api.upsert_global("switch", "chest_opened", false)
 ```
 
-16 herramientas: `get_status`, `list_scenes`, `get_scene`, `list_commands`,
-`list_conditions`, `list_globals`, `upsert_global`, `delete_global`,
-`list_common_events`, `create_common_event`, `create_event`,
-`list_timelines`, `read_timeline`, `write_timeline`, `validate_scene`,
-`get_state`. Guía completa y recetas en [docs/MCP.md](docs/MCP.md).
+Cada método devuelve `{ok, error, …}` y valida sus entradas; las clases y
+parámetros disponibles se descubren con `api.list_commands()` /
+`api.list_conditions()`. Referencia completa con todos los métodos en
+[docs/AGENT_API.md](docs/AGENT_API.md).
 
 ### Comandos incluidos (v1)
 
@@ -261,10 +267,9 @@ para escribir los tuyos.
 godot --headless --path . --script res://tests/compile_check.gd
 # Smoke test del runtime (51 checks)
 godot --headless --path . res://tests/runtime_test.tscn
+# Battery de la Agent API (90 checks)
+godot --headless --path . res://tests/agent_api_test.tscn
 ```
-
-La capa MCP se verifica end-to-end manejando `mcp_server.py` por stdio contra
-un Godot headless real (52 checks); véase [docs/MCP.md](docs/MCP.md).
 
 ---
 
@@ -323,11 +328,13 @@ bottom panel, with its own theme.
   your switches/variables into Dialogic (`{me_gate_open}`). With **Dialogue
   Manager**, the runtime registers itself as a state context, so dialogue
   conditions and mutations call `MakerEvents.get_switch("…")` directly.
-- **AI agent API (MCP)**: the addon ships an **MCP server**
-  (`addons/maker_events/api/mcp_server.py`, stdlib only) exposing 16 tools an
-  agent (Claude, Cursor…) can use to inspect scenes, create events and
-  common events, manage switches/variables, write dialogue files and
-  validate scenes against your real project — see [docs/MCP.md](docs/MCP.md).
+- **AI agent API (`MEAgentAPI`)**: one GDScript object
+  (`addons/maker_events/api/me_agent_api.gd`, also at `MakerEvents.agent`)
+  exposing methods to inspect and modify the addon directly: CRUD over
+  events/pages/commands/conditions, common events, switches & variables,
+  dialogue files and scene validation — every method returns an
+  `{ok, error, …}` envelope. Designed to be driven by any external MCP
+  server or tool: see [docs/AGENT_API.md](docs/AGENT_API.md).
 - **Common events** (`MECommonEvents`) and global databases (`MEGlobals`),
   like MV's database.
 - **Easy saving**: `MakerEvents.save_data()` returns a JSON-safe dictionary;
@@ -440,23 +447,26 @@ The editor badge ("runs via …") always tells you which system will run the
 file based on its extension (`.dtl` / `.dialogue` / `.txt`) and the provider
 setting.
 
-### AI agents (MCP)
+### AI agents (`MEAgentAPI`)
 
-MakerEvents ships an **MCP server** so an AI agent edits your events directly
-against the real project:
+One object exposes the full API for external tools (third-party MCP servers,
+editors, CI). From GDScript:
 
-```json
-{ "mcpServers": { "makerevents": {
-    "command": "python3",
-    "args": ["/path/addons/maker_events/api/mcp_server.py",
-             "--project", "/path/to/your/project"] } } }
+```gdscript
+var api := MakerEvents.agent          # or MEAgentAPI.new()
+api.create_event("res://levels/forest.tscn", "ev_chest", {"x": 320, "y": 180})
+api.add_page("res://levels/forest.tscn", "ev_chest", {"trigger": "Action Button"})
+api.add_command("res://levels/forest.tscn", "ev_chest", 0, {
+    "class": "MESwitchCommand",
+    "parameters": {"switch_name": "chest_opened", "mode": "ON"},
+})
+api.upsert_global("switch", "chest_opened", false)
 ```
 
-16 tools: `get_status`, `list_scenes`, `get_scene`, `list_commands`,
-`list_conditions`, `list_globals`, `upsert_global`, `delete_global`,
-`list_common_events`, `create_common_event`, `create_event`,
-`list_timelines`, `read_timeline`, `write_timeline`, `validate_scene`,
-`get_state`. Full guide and recipes in [docs/MCP.md](docs/MCP.md).
+Every method returns `{ok, error, …}` and validates its inputs; available
+classes and parameters are discovered with `api.list_commands()` /
+`api.list_conditions()`. Full reference in
+[docs/AGENT_API.md](docs/AGENT_API.md).
 
 ### Built-in commands (v1)
 
@@ -512,10 +522,9 @@ for writing your own.
 godot --headless --path . --script res://tests/compile_check.gd
 # Runtime smoke test (51 checks)
 godot --headless --path . res://tests/runtime_test.tscn
+# Agent API battery (90 checks)
+godot --headless --path . res://tests/agent_api_test.tscn
 ```
-
-The MCP layer is verified end-to-end by driving `mcp_server.py` over stdio
-against a real headless Godot (52 checks); see [docs/MCP.md](docs/MCP.md).
 
 ### Acknowledgements
 
