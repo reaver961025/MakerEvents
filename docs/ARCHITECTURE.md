@@ -185,7 +185,12 @@ tabs on a shared theme (`me_theme.gd`):
   `MECallCommonEventCommand`.
 - **Switches & Variables**: a project-wide `MEGlobals` `.tres` lists named
   global switches and variables; every condition/command editor shows them as
-  dropdowns, exactly like MV's switch/variable pickers.
+  dropdowns, exactly like MV's switch/variable pickers. **v2.0.0**: variables
+  carry declared types (`int`/`float`/`string`/`bool`/`Vector2`/`any`),
+  defaults and categories, and renames/deletes go through `MEProjectIndex`
+  (`me_project_index.gd`) — a reference index that can find every usage of a
+  switch/variable/common event and refactor them project-wide, so renaming
+  never breaks a command (the bug class RPG Maker MV never solved).
 - **Settings**: plugin project settings, Dialogic integration status and
   links.
 
@@ -195,8 +200,15 @@ no JSON, no proprietary formats, plain Godot resources all the way down.
 ## Save / load
 
 `MakerEvents.save_data()` returns a JSON-safe `Dictionary` (switches, self
-switches keyed by scene + event id, variables, run counters);
-`MakerEvents.load_data(data)` restores it. Your game owns the file I/O.
+switches keyed by scene + event id, variables, run counters, event-scoped
+local vars) stamped with `schema` (currently **2**).
+`MakerEvents.load_data(data)` restores it — and **migrates** older saves
+instead of rejecting them: a registered migration chain
+(`register_migration(from_version, fn)`, plus the built-in 1→2 step) walks
+the data forward; saves from a *newer* schema are refused rather than
+corrupted. Your game owns the file I/O. `rename_event_id()` (Agent API)
+moves an event's saved state when its identity changes, so renaming no
+longer wipes progress.
 
 ## Godot compatibility
 

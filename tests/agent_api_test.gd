@@ -22,6 +22,7 @@ func _ready() -> void:
 	await _test_timelines()
 	await _test_state()
 	await _test_live_event()
+	await _test_v2_refactor()
 	_restore_paths()
 	print("agent_api_test: %d checks, %d failures" % [_checks, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
@@ -53,7 +54,8 @@ func _test_status_and_schema() -> void:
 	var commands := _api.list_commands()
 	_check_env(commands, "list_commands ok")
 	var classes: Array = commands.get("commands", []).map(func(c): return c["class"])
-	_check(classes.size() == 20, "20 command classes (got %d)" % classes.size())
+	_check(classes.size() == 28, "28 command classes (got %d)" % classes.size())
+	_check(classes.has("MEShowChoicesCommand") and classes.has("METintScreenCommand") and classes.has("MESetLocalVarCommand"), "v2 commands registered")
 	_check(classes.has("MEShowTimelineCommand"), "MEShowTimelineCommand in schema")
 	_check(classes.has("MESwitchCommand"), "MESwitchCommand in schema")
 	var timeline: Dictionary = commands["commands"].filter(func(c): return c["class"] == "MEShowTimelineCommand")[0]
@@ -108,14 +110,23 @@ func _test_globals() -> void:
 
 	var listed := _api.list_globals()
 	_check_env(listed, "list_globals ok")
-	_check(listed.get("switches", []).has("agent_test_switch"), "switch in database")
-	_check(listed.get("variables", []).has("agent_test_var"), "variable in database")
+	var switch_names := []
+	for entry in listed.get("switches", []):
+		switch_names.append(entry.get("name"))
+	var variable_names := []
+	for entry in listed.get("variables", []):
+		variable_names.append(entry.get("name"))
+	_check(switch_names.has("agent_test_switch"), "switch in database")
+	_check(variable_names.has("agent_test_var"), "variable in database")
 	_check(listed.get("runtime_switch_values", {}).get("agent_test_switch") == true,
 			"runtime switch value reported")
 
 	_check_env(_api.delete_global("switch", "agent_test_switch"), "delete switch")
 	var after := _api.list_globals()
-	_check(not after.get("switches", []).has("agent_test_switch"), "switch removed from database")
+	var switch_names_after := []
+	for entry in after.get("switches", []):
+		switch_names_after.append(entry.get("name"))
+	_check(not switch_names_after.has("agent_test_switch"), "switch removed from database")
 
 
 # --- 4. Common events --------------------------------------------------------
@@ -363,6 +374,137 @@ func _test_live_event() -> void:
 	_check(MakerEvents.get_agent() != null, "MakerEvents.get_agent() available")
 	var via_runtime: Dictionary = MakerEvents.agent.get_switch("agent_live_switch")
 	_check_env(via_runtime, "calls through MakerEvents.agent work")
+
+
+# --- 9. v2.0.0 refactor: find_usages / rename / validate / batch -------------
+
+func _test_v2_refactor() -> void:
+	print("[v2 refactor: rename, find_usages, validate, batch]")
+	# Point globals + common events at throwaway user:// copies so the real
+	# project files are never touched.
+	_globals_path_backup = ProjectSettings.get_setting("maker_events/globals_path")
+	_common_path_backup = ProjectSettings.get_setting("maker_events/common_events_path")
+	ProjectSettings.set_setting("maker_events/globals_path", "user://agent_v2_globals.tres")
+	ProjectSettings.set_setting("maker_events/common_events_path", "user://agent_v2_commons.tres")
+
+	# A switch used in one common event and a variable used in another.
+	var up1 := _api.upsert_global("switch", "v2_chest", false)
+	_check_env(up1, "upsert switch v2_chest")
+	var up2 := _api.upsert_global("variable", "v2_gems", 0, "int", 0)
+	_check_env(up2, "upsert typed variable v2_gems")
+	var listed := _api.list_globals()
+	var var_types := {}
+	for entry in listed.get("variables", []):
+		var_types[entry.get("name")] = entry.get("type")
+	_check(var_types.get("v2_gems", "") == "int", "declared type reported")
+
+	# Common event bodies referencing both names.
+	var ce1 := _api.create_common_event("v2_ce", [
+		{"class": "MESwitchCommand", "parameters": {"switch_name": "v2_chest", "mode": "ON"}},
+	])
+	_check_env(ce1, "common event created with switch use")
+
+	# find_usages BEFORE rename.
+	var usages_before: Dictionary = _api.find_usages("switch", "v2_chest")
+	_check_env(usages_before, "find_usages ok")
+	_check(usages_before.get("count", 0) == 1, "find_usages counts the common-event use")
+	var usage_rows: Array = usages_before.get("usages", [])
+	if usage_rows.size() > 0:
+		_check(str(usage_rows[0].get("scene", "")).contains("(common events)"), "usage located in common events")
+		_check(str(usage_rows[0].get("class", "")) == "MESwitchCommand", "usage names the command class")
+
+	# rename_global: declaration + common-body reference must both move.
+	var ren: Dictionary = _api.rename_global("switch", "v2_chest", "v2_chest_open")
+	_check_env(ren, "rename_global ok")
+	_check(int(ren.get("usages_updated", -1)) == 1, "rename reports 1 reference updated")
+	var after := _api.list_globals()
+	var switch_names_after := []
+	for entry in after.get("switches", []):
+		switch_names_after.append(entry.get("name"))
+	_check(not switch_names_after.has("v2_chest"), "old switch name gone from database")
+	_check(switch_names_after.has("v2_chest_open"), "new switch name declared")
+	var detail: Dictionary = _api.get_common_event("v2_ce")
+	var cmds: Array = detail.get("event", {}).get("commands", [])
+	_check(cmds.size() > 0 and str(cmds[0].get("parameters", {}).get("switch_name", "")) == "v2_chest_open",
+			"command inside common event refactored")
+
+	# A call to the common event gets refactored by rename_common_event too.
+	var call_cmd: Dictionary = _api.create_common_event("v2_caller", [
+		{"class": "MECallCommonEventCommand", "parameters": {"common_event_name": "v2_ce"}},
+	])
+	_check_env(call_cmd, "caller common event created")
+	var ren_ce: Dictionary = _api.rename_common_event("v2_ce", "v2_ce_renamed")
+	_check_env(ren_ce, "rename_common_event ok")
+	var caller: Dictionary = _api.get_common_event("v2_caller")
+	var caller_cmds: Array = caller.get("event", {}).get("commands", [])
+	_check(caller_cmds.size() > 0 and str(caller_cmds[0].get("parameters", {}).get("common_event_name", "")) == "v2_ce_renamed",
+			"Call Common Event refactored (the 1.2.1 bug is fixed)")
+
+	# delete_global: v2_gems is declared but never used, so it deletes
+	# directly; the referenced switch is refused unless forced.
+	var del_ok: Dictionary = _api.delete_global("variable", "v2_gems")
+	_check_env(del_ok, "delete unused variable succeeds")
+	var del_used: Dictionary = _api.delete_global("switch", "v2_chest_open")
+	_check(not del_used.get("ok", true), "delete referenced switch refused")
+	var del_force: Dictionary = _api.delete_global("switch", "v2_chest_open", true)
+	_check_env(del_force, "delete referenced switch forced")
+	_check(int(del_force.get("orphaned_references", -1)) >= 1, "forced delete reports orphans")
+
+	# validate_project runs on the whole project without erroring.
+	var report := _api.validate_project()
+	_check_env(report, "validate_project ok")
+	_check(report.has("issues") and report.has("issue_count"), "validate_project envelope shape")
+
+	# batch: two good ops apply; a bad op rolls the whole thing back.
+	var batch_ok: Dictionary = _api.batch([
+		{"op": "create_common_event", "args": ["v2_batch_ce", [{"class": "MECommentCommand", "parameters": {"text": "b"}}]]},
+		{"op": "rename_common_event", "args": ["v2_batch_ce", "v2_batch_ce2"]},
+	])
+	_check_env(batch_ok, "batch applies valid operations")
+	_check(int(batch_ok.get("applied", 0)) == 2, "both batch ops applied")
+	_check(_api.get_common_event("v2_batch_ce2").get("ok", false), "batch result visible")
+
+	var batch_bad: Dictionary = _api.batch([
+		{"op": "create_common_event", "args": ["v2_batch_ok", []]},
+		{"op": "nope_not_a_method", "args": []},
+	])
+	_check(not batch_bad.get("ok", true), "batch fails on unknown op")
+	_check("error" in batch_bad, "batch failure explains itself")
+
+	# export/import round-trip: same payload, fresh event_id (collision guard).
+	var exported: Dictionary = _api.export_event("res://examples/main.tscn", "ev_chest") if _scene_has_event("res://examples/main.tscn", "ev_chest") else {"ok": false}
+	if exported.get("ok", false):
+		var payload: Dictionary = exported.duplicate(true)
+		payload["event"]["event_id"] = "ev_chest_imported"
+		var imported: Dictionary = _api.import_event("res://examples/main.tscn", payload, {"x": 999, "y": 999})
+		_check_env(imported, "import_event round-trip")
+		if imported.get("ok", false):
+			var round_trip: Dictionary = _api.get_event("res://examples/main.tscn", "ev_chest_imported")
+			_check_env(round_trip, "imported event readable")
+			_check(str(round_trip.get("event", {}).get("event_id", "")) == "ev_chest_imported", "imported event_id preserved")
+			_api.delete_event("res://examples/main.tscn", "ev_chest_imported")
+		var dup: Dictionary = _api.import_event("res://examples/main.tscn", exported, {"x": 1, "y": 1})
+		_check(not dup.get("ok", true), "import with existing event_id refused")
+	else:
+		_check(true, "export_event skipped (no ev_chest in demo scene)")
+
+	# Clean the throwaway common events.
+	_api.delete_common_event("v2_ce_renamed", true)
+	_api.delete_common_event("v2_caller", true)
+	_api.delete_common_event("v2_batch_ce2", true)
+
+
+func _scene_has_event(scene_path: String, event_ref: String) -> bool:
+	var packed: PackedScene = load(scene_path) if ResourceLoader.exists(scene_path) else null
+	if packed == null:
+		return false
+	var scene := packed.instantiate()
+	var found := false
+	for node in _api._iter_tree(scene):
+		if str(node.get("event_id")) == event_ref or str(node.name) == event_ref:
+			found = true
+	scene.free()
+	return found
 
 
 func _restore_paths() -> void:

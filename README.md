@@ -41,6 +41,36 @@ pestaña dedicada en el panel inferior del editor, con tema visual propio.
 
 ### Características
 
+#### Nuevo en 2.0.0 — integridad de referencias, tipado y composición
+
+- **Renombrar ya no rompe nada** (el bug de la 1.2.1, corregido): renombrar un
+  interruptor, variable o evento común refactoriza **todas** sus referencias
+  en todas las escenas y eventos comunes (`MEProjectIndex`); renombrar un
+  `event_id` además **migra el progreso guardado** del evento (self switches,
+  contadores, variables locales).
+- **Buscar usos**: `find_usages("switch", "gate_open")` lista cada comando,
+  condición y página que referencia un nombre — el dolor número uno de RPG
+  Maker, resuelto. También como botón 🔍 en la pestaña de la base de datos.
+- **Borrado seguro**: borrar un nombre con referencias pide confirmación (la
+  API devuelve la lista de usos; `force=true` los huérfana a propósito).
+- **Variables con tipo y valor por defecto** (`int`/`float`/`string`/`bool`/
+  `Vector2`/`any`), categorías tipo carpeta, y `validate_project()` que
+  detecta typos (nombres usados sin declarar), nombres sin usar y llamadas a
+  eventos comunes inexistentes.
+- **8 comandos nuevos** (28 en total): Show Choices (con rama Cancelar),
+  Input Number, Input Name, Show/Hide Picture, Tint Screen persistente,
+  Wait for Input y Set Local Var — todos con handler por defecto.
+- **Variables locales por evento** y **herencia de páginas** (`inherits_from`,
+  con `common:<name>` incluido), **eventos comunes parametrizados**
+  (`arguments` + `return_variable`) y **localización** de diálogos con
+  `{CLAVE}` → `tr()`.
+- **Guardados con migraciones**: las partidas de la 1.2.x cargan a través de
+  una cadena de migraciones registrables en vez de rechazarse (schema 2).
+- **Agent API v2**: `batch()` atómico con rollback, `snapshot_files()`,
+  `export_event`/`import_event` en JSON y metadatos de tipos en
+  `list_globals()`.
+
+
 - **Sección de editor propia (estilo Dialogic 2)**: todo el plugin vive en una
   pestaña dedicada del panel inferior — Event Editor, Common Events,
   Switches & Variables y Settings — con tema propio, navegador de eventos de
@@ -263,11 +293,11 @@ del runtime ya hacen funcionar la demo — ese archivo es ahora la referencia
 para escribir los tuyos.
 
 ```bash
-# Comprobación de compilación (headless)
+# Comprobación de compilación (93 checks, headless)
 godot --headless --path . --script res://tests/compile_check.gd
-# Smoke test del runtime (51 checks)
+# Smoke test del runtime (71 checks)
 godot --headless --path . res://tests/runtime_test.tscn
-# Battery de la Agent API (90 checks)
+# Battery de la Agent API (122 checks)
 godot --headless --path . res://tests/agent_api_test.tscn
 ```
 
@@ -297,6 +327,34 @@ bottom panel, with its own theme.
 | **Settings tab**: plugin settings, Dialogic integration status and links. | |
 
 ### Features
+
+#### New in 2.0.0 — reference integrity, typing and composition
+
+- **Renaming no longer breaks anything** (the 1.2.1 bug, fixed): renaming a
+  switch, variable or common event refactors **every** reference across all
+  scenes and common events (`MEProjectIndex`); renaming an `event_id` also
+  **migrates the event's saved progress** (self switches, run counters,
+  local vars).
+- **Find usages**: `find_usages("switch", "gate_open")` lists every command,
+  condition and page referencing a name — RPG Maker's #1 pain, solved. Also
+  a 🔍 button in the globals database tab.
+- **Safe deletes**: deleting a referenced name asks first (the API returns
+  the usage list; `force=true` orphans them on purpose).
+- **Typed variables with defaults** (`int`/`float`/`string`/`bool`/
+  `Vector2`/`any`), folder-like categories, and `validate_project()` which
+  flags typos (used-but-undeclared names), unused names and calls to missing
+  common events.
+- **8 new commands** (28 total): Show Choices (with cancel branch),
+  Input Number, Input Name, Show/Hide Picture, persistent Tint Screen,
+  Wait for Input and Set Local Var — all with default handlers.
+- **Event-scoped local variables** and **page inheritance** (`inherits_from`,
+  including `common:<name>`), **parametrized common events** (`arguments` +
+  `return_variable`) and dialogue **localization** via `{KEY}` → `tr()`.
+- **Migrating saves**: 1.2.x saves load through a registrable migration
+  chain instead of being rejected (schema 2).
+- **Agent API v2**: atomic `batch()` with rollback, `snapshot_files()`,
+  JSON `export_event`/`import_event` and type metadata in `list_globals()`.
+
 
 - **A dedicated editor section (Dialogic 2 style)**: the whole plugin lives in
   one bottom-panel tab — Event Editor, Common Events, Switches & Variables and
@@ -518,11 +576,11 @@ the runtime's defaults already run the demo; that file is now the reference
 for writing your own.
 
 ```bash
-# Compile check (headless)
+# Compile check (93 checks, headless)
 godot --headless --path . --script res://tests/compile_check.gd
-# Runtime smoke test (51 checks)
+# Runtime smoke test (71 checks)
 godot --headless --path . res://tests/runtime_test.tscn
-# Agent API battery (90 checks)
+# Agent API battery (122 checks)
 godot --headless --path . res://tests/agent_api_test.tscn
 ```
 

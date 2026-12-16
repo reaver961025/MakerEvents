@@ -66,6 +66,16 @@ func set_variable(variable_name: String, value: Variant) -> void:
 	runtime.set_variable(variable_name, value)
 
 
+## Event-scoped ("local") variable of *this* event. Falls back to `fallback`
+## when never set; mirrors the runtime's local-var store.
+func get_local_var(local_name: String, fallback: Variant = null) -> Variant:
+	return runtime.get_local_var(event_key(), local_name, fallback)
+
+
+func set_local_var(local_name: String, value: Variant) -> void:
+	runtime.set_local_var(event_key(), local_name, value)
+
+
 ## Stable key identifying this event (scene path + event id / node name),
 ## used for self switches and run counters.
 func event_key() -> String:

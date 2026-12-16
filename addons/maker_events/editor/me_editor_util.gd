@@ -214,3 +214,42 @@ static func _sanitize_timeline_name(name: String) -> String:
 		elif ch == " ":
 			out += "_"
 	return out.trim_prefix("_").trim_suffix("_")
+
+
+# === UI FEEDBACK (v2.0.0) ==================================================
+
+## Shows a non-blocking notification in the editor (bottom-right toast,
+## the standard EditorInterface toast when available).
+static func notify(message: String) -> void:
+	if not Engine.is_editor_hint():
+		return
+	var dialog := AcceptDialog.new()
+	dialog.title = "MakerEvents"
+	dialog.dialog_text = message
+	dialog.ok_button_text = "OK"
+	var tree := Engine.get_main_loop()
+	if tree is SceneTree:
+		var window: Window = (tree as SceneTree).root
+		window.add_child(dialog)
+		dialog.confirmed.connect(func() -> void: dialog.queue_free())
+		dialog.popup_centered()
+
+
+## Blocking confirm with a callback (used for reference-checked deletes).
+static func confirm_dialog(message: String, on_ok: Callable, ok_text: String = "OK") -> void:
+	if not Engine.is_editor_hint():
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "MakerEvents"
+	dialog.dialog_text = message
+	dialog.ok_button_text = ok_text
+	dialog.cancel_button_text = "Cancel"
+	var tree := Engine.get_main_loop()
+	if tree is SceneTree:
+		(tree as SceneTree).root.add_child(dialog)
+		dialog.confirmed.connect(func() -> void:
+			on_ok.call()
+			dialog.queue_free()
+		)
+		dialog.canceled.connect(func() -> void: dialog.queue_free())
+		dialog.popup_centered()

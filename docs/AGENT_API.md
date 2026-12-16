@@ -99,7 +99,10 @@ Out-of-range indices and invalid enum values return `ok: false` errors.
 ### Common events
 - `list_common_events()`, `get_common_event(name)` (full detail)
 - `create_common_event(name, commands := [], trigger := "Action Button")`
-- `delete_common_event(name)`, `rename_common_event(old_name, new_name)`
+- `delete_common_event(name, force := false)` — **v2**: refuses while callers
+  exist (returns the usage list), `force=true` orphans them deliberately.
+- `rename_common_event(old_name, new_name)` — **v2**: also refactors every
+  `MECallCommonEventCommand` in the project (the 1.2.x rename broke them).
 - `add_common_command(name, spec, position := -1)`,
   `update_common_command(name, command_index, params)`,
   `remove_common_command(name, command_index)`,
@@ -108,11 +111,31 @@ Out-of-range indices and invalid enum values return `ok: false` errors.
 The file is the project setting `maker_events/common_events_path`; it is
 created on first write.
 
+### Find usages / rename / event identity (v2.0.0)
+- `find_usages(kind, name)` — every reference to a switch, variable or
+  common event across scenes and common-event bodies (nested If branches
+  and page on-finish hooks included). Shape per row:
+  `{scene, event, event_id, page, page_index, item_index, class, property, value, label}`.
+- `rename_global(kind, old_name, new_name)` — one-call project-wide refactor
+  (declaration + every referencing command/condition/page).
+- `rename_event_id(scene_path, event_ref, new_id)` — renames the id in the
+  scene file **and migrates the saved state** (self switches, run counters,
+  local vars) so player progress survives the rename.
+- `migrate_event_state(old_id, new_id)` — state migration alone (runtime
+  session required).
+
 ### Switches & variables (database)
-- `list_globals()` — declared names + current runtime values.
-- `upsert_global(kind, name, value := null)` — `kind` `"switch"`/`"variable"`;
-  idempotent; creates the `.tres` when missing; optional live value.
-- `delete_global(kind, name)`
+- `list_globals()` — declared names with per-entry metadata (`type`,
+  `default`, `category`) + current runtime values.
+- `upsert_global(kind, name, value := null, type := "any",
+  default_value := null, category := "")` — idempotent; creates the `.tres`
+  when missing; variables accept a declared type
+  (`int`/`float`/`string`/`bool`/`Vector2`/`any`).
+- `set_global_meta(kind, name, {type?, default?, category?})` — metadata-only
+  update (never touches references or live values).
+- `delete_global(kind, name, force := false)` — **v2**: refuses while the name
+  is referenced (returns the usage list); `force=true` deletes anyway and
+  reports the orphaned references.
 
 ### Runtime state (needs the autoload)
 - `get_state()` — full `save_data()` snapshot + `busy`.
@@ -131,13 +154,27 @@ created on first write.
 - `validate_scene(path)` — structural lint: empty `event_id`s, null
   pages/commands/conditions, automatic pages without an escape switch.
   Returns `issues: Array[String]` + `issue_count`.
+- `validate_project()` — **v2**: whole-project lint — every scene's structural
+  issues plus database-vs-usage mismatches: used-but-undeclared names
+  (typos), declared-but-unused names and calls to missing common events.
+
+### Batch / diff / portability (v2.0.0)
+- `batch(operations)` — atomic multi-edit: `[{op, args | kwargs}, …]` run in
+  order; a failure rolls back (file fingerprints taken up front) and the
+  envelope reports the failing op and what was restored.
+- `watched_paths()`, `snapshot_files()` — the files a batch watches and
+  `{path, exists, hash}` snapshots for before/after diffs.
+- `export_event(scene_path, event_ref)` — full event (pages, commands,
+  conditions, nested branches) as a JSON-friendly dictionary.
+- `import_event(scene_path, payload, position := null)` — adds it as a new
+  event; duplicate `event_id`s are refused.
 
 ## Testing
 
 ```bash
-godot --headless --path . --script res://tests/compile_check.gd   # 76 checks
-godot --headless --path . res://tests/runtime_test.tscn           # 51 checks
-godot --headless --path . res://tests/agent_api_test.tscn         # 90 checks
+godot --headless --path . --script res://tests/compile_check.gd   # 93 checks
+godot --headless --path . res://tests/runtime_test.tscn           # 71 checks
+godot --headless --path . res://tests/agent_api_test.tscn         # 122 checks
 ```
 
 `tests/agent_api_test.gd` exercises the whole surface against real files in

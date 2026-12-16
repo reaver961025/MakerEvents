@@ -1017,9 +1017,23 @@ func _on_common_renamed(text: String) -> void:
 	var page := _current_common()
 	if page == null or _common_events == null:
 		return
-	_commit_property(page, "page_name", text, "MakerEvents: rename common event")
+	var clean := text.strip_edges()
+	var old_name := page.page_name
+	if clean == "" or clean == old_name:
+		return
+	# v2.0.0: the rename refactors every MECallCommonEventCommand in the
+	# project (scenes + common bodies), not just the declaration — the
+	# v1.2.x rename left the calls broken.
+	var result: Dictionary = load("res://addons/maker_events/editor/me_project_index.gd").rename("common", old_name, clean)
+	if not result.get("ok", false):
+		MEEditorUtil.notify(str(result.get("error", "rename failed")))
+		_common_name_edit.text = old_name
+		return
+	_commit_property(page, "page_name", clean, "MakerEvents: rename common event")
 	MEEditorUtil.save_resource(_common_events)
-	_rebuild_commands()
+	if int(result.get("usages_updated", 0)) > 0:
+		MEEditorUtil.notify("Renamed '%s' → '%s' (%d call(s) updated)" % [old_name, clean, int(result.get("usages_updated", 0))])
+	_rebuild_all()
 
 
 func _add_common() -> void:

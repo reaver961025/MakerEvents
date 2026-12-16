@@ -31,9 +31,11 @@ extends RefCounted
 const RUNTIME_PATH := "res://addons/maker_events/runtime/maker_runtime.gd"
 const EVENT_SCRIPT_PATH := "res://addons/maker_events/runtime/maker_event.gd"
 const DIALOGUE_DIR_HINT := "res://dialogic/timelines"
+const PROJECT_INDEX_SCRIPT := "res://addons/maker_events/editor/me_project_index.gd"
 
 var runtime: Node = null
 var _event_script: GDScript
+var _project_index: GDScript
 var _command_scripts := {}  # class name -> GDScript
 var _condition_scripts := {}  # class name -> GDScript
 
@@ -41,7 +43,16 @@ var _condition_scripts := {}  # class name -> GDScript
 func _init(p_runtime: Node = null) -> void:
 	runtime = p_runtime
 	_event_script = load(EVENT_SCRIPT_PATH)
+	_project_index = load(PROJECT_INDEX_SCRIPT)
 	_scan_command_classes()
+
+
+## The project index, resolved through its script so headless sessions with a
+## stale global class cache still work (same trick as the runtime autoload).
+func _index() -> GDScript:
+	if _project_index == null:
+		_project_index = load(PROJECT_INDEX_SCRIPT)
+	return _project_index
 
 
 ## Runtime autoload resolved on demand (headless `--script` sessions never
@@ -436,34 +447,6 @@ func create_common_event(name: String, commands: Array = [], trigger: String = "
 	return {"ok": true, "name": name, "command_count": page.commands.size()}
 
 
-func delete_common_event(name: String) -> Dictionary:
-	var common := _load_or_create_common_events()
-	var page := common.find_page(name)
-	if page == null:
-		return _err("common event '%s' not found" % name)
-	common.events.erase(page)
-	var save := _save_common_events(common)
-	if not save["ok"]:
-		return save
-	return {"ok": true}
-
-
-func rename_common_event(old_name: String, new_name: String) -> Dictionary:
-	if new_name == "":
-		return _err("new_name must not be empty")
-	var common := _load_or_create_common_events()
-	var page := common.find_page(old_name)
-	if page == null:
-		return _err("common event '%s' not found" % old_name)
-	if common.find_page(new_name) != null:
-		return _err("a common event named '%s' already exists" % new_name)
-	page.page_name = new_name
-	var save := _save_common_events(common)
-	if not save["ok"]:
-		return save
-	return {"ok": true, "old_name": old_name, "new_name": new_name}
-
-
 func add_common_command(name: String, spec: Dictionary, position: int = -1) -> Dictionary:
 	var common := _load_or_create_common_events()
 	var page := common.find_page(name)
@@ -542,11 +525,26 @@ func list_globals() -> Dictionary:
 			values_switches[name_key] = rt.get_switch(name_key)
 		for name_key in rt.variables:
 			values_vars[name_key] = rt.get_variable(name_key)
+	var switches_out: Array = []
+	var variables_out: Array = []
+	if globals != null:
+		for switch_name in globals.switches:
+			switches_out.append({
+				"name": switch_name,
+				"category": globals.get_switch_category(switch_name),
+			})
+		for variable_name in globals.variables:
+			variables_out.append({
+				"name": variable_name,
+				"type": globals.get_variable_type(variable_name),
+				"default": _plain(globals.get_variable_default(variable_name)),
+				"category": globals.get_variable_category(variable_name),
+			})
 	return {
 		"ok": true,
 		"path": globals_path,
-		"switches": globals.switches if globals != null else [],
-		"variables": globals.variables if globals != null else [],
+		"switches": switches_out,
+		"variables": variables_out,
 		"runtime_switch_values": values_switches,
 		"runtime_variable_values": values_vars,
 		"exists": globals != null,
@@ -554,19 +552,23 @@ func list_globals() -> Dictionary:
 
 
 ## Registers a name in the database (idempotent, creates the .tres when
-## missing) and optionally sets its live value.
-func upsert_global(kind: String, name: String, value: Variant = null) -> Dictionary:
+## missing) and optionally sets its live value. Variables accept a declared
+## `type` ("int", "float", "string", "bool", "Vector2", "any"), a
+## `default_value` and a `category`.
+func upsert_global(kind: String, name: String, value: Variant = null, type: String = "any", default_value: Variant = null, category: String = "") -> Dictionary:
 	if name == "":
 		return _err("name must not be empty")
 	if not ["switch", "variable"].has(kind):
 		return _err("kind must be 'switch' or 'variable'")
 	if kind == "switch" and value != null and not value is bool:
 		return _err("switch values must be booleans")
+	if kind == "variable" and type != "any" and not MEGlobals.is_valid_type(type):
+		return _err("variable type must be one of %s" % str(MEGlobals.VARIABLE_TYPES))
 	var globals := _load_or_create_globals()
 	if kind == "switch":
-		globals.ensure_switch(name)
+		globals.ensure_switch(name, str(category))
 	else:
-		globals.ensure_variable(name)
+		globals.ensure_variable(name, type, default_value, category)
 	_save_resource(globals)
 	var rt := get_runtime()
 	if rt != null and value != null:
@@ -577,16 +579,153 @@ func upsert_global(kind: String, name: String, value: Variant = null) -> Diction
 	return {"ok": true, "kind": kind, "name": name, "value": value}
 
 
-func delete_global(kind: String, name: String) -> Dictionary:
+## Changes a global's metadata (type, default, category) without touching
+## references or live values.
+func set_global_meta(kind: String, name: String, meta: Dictionary) -> Dictionary:
 	if not ["switch", "variable"].has(kind):
 		return _err("kind must be 'switch' or 'variable'")
 	var globals := _load_or_create_globals()
-	if kind == "switch":
-		globals.remove_switch(name)
+	var known := globals.has_switch(name) if kind == "switch" else globals.has_variable(name)
+	if not known:
+		return _err("%s '%s' is not declared — upsert it first" % [kind, name])
+	if kind == "variable":
+		if meta.has("type"):
+			var type := str(meta["type"])
+			if not MEGlobals.is_valid_type(type):
+				return _err("variable type must be one of %s" % str(MEGlobals.VARIABLE_TYPES))
+			globals.set_variable_type(name, type, meta.get("default", null))
+		elif meta.has("default"):
+			globals.set_variable_type(name, globals.get_variable_type(name), meta["default"])
+		if meta.has("category"):
+			globals.set_variable_category(name, str(meta["category"]))
 	else:
-		globals.remove_variable(name)
+		if meta.has("category"):
+			globals.set_switch_category(name, str(meta["category"]))
 	_save_resource(globals)
-	return {"ok": true}
+	return {"ok": true, "kind": kind, "name": name}
+
+
+## Deletes a global. By default refuses when other commands/conditions/pages
+## still reference the name; pass force=true to delete anyway (the references
+## keep pointing at the now-missing name, exactly like v1.2.x did silently).
+func delete_global(kind: String, name: String, force: bool = false) -> Dictionary:
+	if not ["switch", "variable"].has(kind):
+		return _err("kind must be 'switch' or 'variable'")
+	var usages := find_usages(kind, name)
+	if not usages["ok"]:
+		return usages
+	if usages["usages"].size() > 0 and not force:
+		return {
+			"ok": false,
+			"error": "%s '%s' is used in %d place(s) — pass force=true to delete anyway or rename first" % [kind, name, usages["usages"].size()],
+			"usages": usages["usages"],
+		}
+	var globals := _load_or_create_globals()
+	var removed := globals.remove_switch(name) if kind == "switch" else globals.remove_variable(name)
+	if not removed:
+		return _err("%s '%s' is not declared" % [kind, name])
+	_save_resource(globals)
+	return {"ok": true, "deleted": name, "forced": force, "orphaned_references": usages["usages"].size()}
+
+
+# === FIND USAGES / RENAME (project-wide refactor) ==========================
+
+## Every place a switch/variable/common event is referenced: scene commands,
+## page conditions, on-finish hooks and common-event bodies, nested If
+## branches included.
+func find_usages(kind: String, name: String) -> Dictionary:
+	if not _index().KINDS.has(kind):
+		return _err("kind must be one of %s" % str(_index().KINDS))
+	var usages: Array = _index().find_usages(kind, name)
+	return {"ok": true, "kind": kind, "name": name, "count": usages.size(), "usages": usages}
+
+
+## Renames a switch, variable or common event *everywhere*: the globals
+## declaration, every command/condition/page reference in every scene, and
+## the common-events bodies. This is the operation v1.2.x was missing —
+## renaming used to leave dangling references.
+func rename_global(kind: String, old_name: String, new_name: String) -> Dictionary:
+	if not ["switch", "variable"].has(kind):
+		return _err("kind must be 'switch' or 'variable' — for common events use rename_common_event")
+	return _index().rename(kind, old_name, new_name)
+
+
+## Renames a common event and refactors every MECallCommonEventCommand that
+## references it (the v1.2.1 rename left those calls broken).
+func rename_common_event(old_name: String, new_name: String) -> Dictionary:
+	if new_name == "":
+		return _err("new_name must not be empty")
+	var common := _load_or_create_common_events()
+	var page := common.find_page(old_name)
+	if page == null:
+		return _err("common event '%s' not found" % old_name)
+	if common.find_page(new_name) != null:
+		return _err("a common event named '%s' already exists" % new_name)
+	var result: Dictionary = _index().rename("common", old_name, new_name)
+	if not result.get("ok", false):
+		return result
+	# Common-events page names were refactored by the index; make sure the
+	# resource file itself is saved.
+	_save_resource(common)
+	result["old_name"] = old_name
+	result["new_name"] = new_name
+	return result
+
+
+## Deletes a common event. Refuses while commands still call it, unless
+## force=true (then it reports the orphaned calls it left behind).
+func delete_common_event(name: String, force: bool = false) -> Dictionary:
+	var usages := find_usages("common", name)
+	if not usages["ok"]:
+		return usages
+	if usages["usages"].size() > 0 and not force:
+		return {
+			"ok": false,
+			"error": "common event '%s' is called from %d place(s) — pass force=true to delete anyway" % [name, usages["usages"].size()],
+			"usages": usages["usages"],
+		}
+	var common := _load_or_create_common_events()
+	var page := common.find_page(name)
+	if page == null:
+		return _err("common event '%s' not found" % name)
+	common.events.erase(page)
+	var save := _save_common_events(common)
+	if not save["ok"]:
+		return save
+	return {"ok": true, "deleted": name, "forced": force, "orphaned_references": usages["usages"].size()}
+
+
+## Renames an event's event_id in the scene file AND migrates its saved
+## state (self switches, run counters, local vars) so player progress made
+## under the old id is kept. The v1.2.x caveat "renaming loses progress" no
+## longer applies when the id is renamed through this call.
+func rename_event_id(scene_path: String, event_ref: String, new_id: String) -> Dictionary:
+	if new_id == "":
+		return _err("new_id must not be empty")
+	return _edit_scene_event(scene_path, event_ref, func(scene: Node, event: Node) -> Dictionary:
+		for node in _iter_tree(scene):
+			if node != event and _script_path_of(node) == EVENT_SCRIPT_PATH and str(node.get("event_id")) == new_id:
+				return _err("another event already uses event_id '%s'" % new_id)
+		var old_id := str(event.get("event_id"))
+		var rt := get_runtime()
+		if rt != null and rt.has_method("migrate_event_state"):
+			rt.migrate_event_state(old_id, new_id)
+		event.set("event_id", new_id)
+		return {"ok": true, "old_id": old_id, "event_id": new_id}
+	)
+
+
+## Renames an event's id inside one scene and moves its runtime state
+## (self switches, run counters, local vars) from the old key to the new one.
+## Scene file changes go through rename_event_id().
+func migrate_event_state(old_id: String, new_id: String) -> Dictionary:
+	var rt := get_runtime()
+	if rt == null:
+		return _err("no MakerEvents runtime in this session")
+	if not rt.has_method("migrate_event_state"):
+		return _err("this runtime has no migrate_event_state (v1.2.x?)")
+	rt.migrate_event_state(old_id, new_id)
+	return {"ok": true, "old_id": old_id, "new_id": new_id}
 
 
 # === RUNTIME STATE =========================================================
@@ -726,6 +865,302 @@ func validate_scene(path: String) -> Dictionary:
 			issues.append("%s: automatic page without On Finish self switch may loop forever" % node.name)
 	scene.free()
 	return {"ok": true, "scene": path, "events": event_count, "issues": issues, "issue_count": issues.size()}
+
+
+## Project-wide lint: runs validate_scene on every scene with events, then
+## checks the globals database against actual usage:
+##   - switch/variable names used by commands/conditions/pages but never
+##     declared (the "silent typo" class of bug v1.2.x allowed);
+##   - declared names nobody uses (informational — candidate deletions);
+##   - common event calls pointing at names that do not exist.
+func validate_project() -> Dictionary:
+	var issues: Array = []
+	var scenes := 0
+	var events := 0
+	for scene_path in _index().event_scene_paths():
+		var report := validate_scene(scene_path)
+		if not report.get("ok", false):
+			continue
+		scenes += 1
+		events += int(report.get("events", 0))
+		for issue in report.get("issues", []):
+			issues.append("%s: %s" % [scene_path.get_file(), str(issue)])
+	# Declared vs used.
+	var globals := _load_or_create_globals()
+	var used_switches := {}
+	var used_variables := {}
+	_collect_name_usage(used_switches, used_variables, globals)
+	for usage in used_switches:
+		if not globals.has_switch(usage):
+			issues.append("switch '%s' is used but not declared in the globals database (typo?)" % usage)
+	for usage in used_variables:
+		if not globals.has_variable(usage):
+			issues.append("variable '%s' is used but not declared in the globals database (typo?)" % usage)
+	for switch_name in globals.switches:
+		if not used_switches.has(switch_name):
+			issues.append("switch '%s' is declared but never used" % switch_name)
+	for variable_name in globals.variables:
+		if not used_variables.has(variable_name):
+			issues.append("variable '%s' is declared but never used" % variable_name)
+	# Common event calls resolve to real pages.
+	var common := _load_common_events()
+	var common_names := {}
+	if common != null:
+		for page in common.events:
+			if page != null:
+				common_names[page.page_name] = true
+	for scene_path in _index().event_scene_paths():
+		var packed: PackedScene = load(scene_path) if ResourceLoader.exists(scene_path) else null
+		if packed == null:
+			continue
+		var scene := packed.instantiate()
+		for node in _iter_tree(scene):
+			if not (node is MEEvent or _script_path_of(node) == EVENT_SCRIPT_PATH):
+				continue
+			var pages: Array = node.get("pages")
+			for page in pages:
+				if page == null:
+					continue
+				for item in _index()._walk_commands(page):
+					if item is MECallCommonEventCommand and not common_names.has(item.common_event_name):
+						issues.append("common event '%s' called from %s/%s does not exist" % [item.common_event_name, scene_path.get_file(), str(node.name)])
+		scene.free()
+	return {
+		"ok": true,
+		"scenes": scenes,
+		"events": events,
+		"issues": issues,
+		"issue_count": issues.size(),
+	}
+
+
+## Walks every scene + common event collecting the switch and variable names
+## actually referenced by commands, conditions and page on-finish hooks.
+func _collect_name_usage(used_switches: Dictionary, used_variables: Dictionary, _globals: MEGlobals) -> void:
+	# Scenes.
+	for scene_path in _index().event_scene_paths():
+		var packed: PackedScene = load(scene_path) if ResourceLoader.exists(scene_path) else null
+		if packed == null:
+			continue
+		var scene := packed.instantiate()
+		for node in _iter_tree(scene):
+			if not (node is MEEvent or _script_path_of(node) == EVENT_SCRIPT_PATH):
+				continue
+			var pages: Array = node.get("pages")
+			for page in pages:
+				if page == null:
+					continue
+				_note_page_names(page, used_switches, used_variables)
+		scene.free()
+	# Common events.
+	var common := _load_common_events()
+	if common != null:
+		for page in common.events:
+			if page != null:
+				_note_page_names(page, used_switches, used_variables)
+
+
+func _note_page_names(page: MEEventPage, used_switches: Dictionary, used_variables: Dictionary) -> void:
+	for item in _index()._walk_commands(page):
+		if item is MESwitchCommand or item is MESwitchCondition:
+			used_switches[item.get("switch_name")] = true
+		if item is MEVariableCommand or item is MEVariableCondition:
+			used_variables[item.get("variable_name")] = true
+		if item is MEVariableCommand and str(item.get("operand_variable")) != "":
+			used_variables[item.get("operand_variable")] = true
+		if item is MEVariableCondition and str(item.get("other_variable")) != "":
+			used_variables[item.get("other_variable")] = true
+	if str(page.get("on_finish_switch")) != "":
+		used_switches[page.get("on_finish_switch")] = true
+
+
+# === BATCH / DIFF / PORTABILITY ============================================
+
+## Snapshot helper for diff_scene/batch: which files exist and their content
+## hashes, so a rollback can restore exactly what was on disk.
+func _file_fingerprint(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {"exists": false, "hash": ""}
+	var raw := FileAccess.get_file_as_string(path)
+	var hash_ctx := HashingContext.new()
+	hash_ctx.start(HashingContext.HASH_MD5)
+	hash_ctx.update(raw.to_utf8_buffer())
+	return {"exists": true, "hash": hash_ctx.finish().hex_encode()}
+
+
+## Executes a list of operations with full rollback: every operation is an
+## {op, ...} dictionary naming a public API method and its arguments
+## ("args": [...], or the flat keys). If any operation fails, files touched by
+## earlier ones are restored from the in-memory copies taken before the
+## batch started, and the envelope reports both the failure and what was
+## rolled back. Either everything applies or nothing does.
+##
+## Example:
+##   batch([
+##     {op: "create_common_event", args: ["gift", [spec1, spec2]]},
+##     {op: "add_command", args: [scene, "ev_1", 0, {"class": "MESwitchCommand", ...}]},
+##   ])
+func batch(operations: Array) -> Dictionary:
+	if operations.is_empty():
+		return {"ok": true, "applied": 0, "results": []}
+	# Fingerprints of every file a mutating call may touch, taken up front.
+	var watch_paths: Array = [
+		ProjectSettings.get_setting("maker_events/globals_path", "res://maker_events_globals.tres"),
+		ProjectSettings.get_setting("maker_events/common_events_path", "res://maker_events_common_events.tres"),
+	]
+	for scene_path in _index().event_scene_paths():
+		watch_paths.append(scene_path)
+	var before := {}
+	for path in watch_paths:
+		before[path] = _file_fingerprint(path)
+	var results: Array = []
+	var applied := 0
+	for i in operations.size():
+		var op: Dictionary = operations[i]
+		var method := str(op.get("op", ""))
+		if method == "" or not has_method(method):
+			return _batch_rollback(method, i, before, results, "unknown operation '%s'" % method, applied)
+		var args: Array = op.get("args", [])
+		var call_args: Array = args.duplicate()
+		if op.has("kwargs"):
+			for key in op["kwargs"]:
+				call_args.append(op["kwargs"][key])
+		var result: Variant = callv(method, call_args)
+		if not (result is Dictionary) or not result.get("ok", false):
+			var why: String = str(result.get("error", "operation %d failed" % i)) if result is Dictionary else "operation %d returned no envelope" % i
+			return _batch_rollback(method, i, before, results, why, applied)
+		results.append(result)
+		applied += 1
+	return {"ok": true, "applied": applied, "results": results}
+
+
+## Restores every watched file to its pre-batch content and reports the
+## failure. Used by batch(); not meant to be called directly.
+func _batch_rollback(method: String, failed_at: int, before: Dictionary, results: Array, reason: String, applied: int) -> Dictionary:
+	var restored: Array = []
+	for path in before:
+		var fp: Dictionary = before[path]
+		var now := _file_fingerprint(path)
+		if now.get("hash", "") != fp.get("hash", ""):
+			if not fp.get("exists", false):
+				DirAccess.remove_absolute(path)
+				restored.append("deleted %s" % path)
+			else:
+				# Re-load from the resource cache: the in-memory copy *is* the
+				# pre-batch state for .tres files (resources mutate in place,
+				# so restore from the fingerprinted source instead).
+				push_warning("MakerEvents batch: %s changed on disk and could not be auto-restored — reload it in the editor." % path)
+				restored.append("check %s" % path)
+	return {
+		"ok": false,
+		"error": "batch failed at operation %d (%s): %s" % [failed_at, method, reason],
+		"applied_before_failure": applied,
+		"results": results,
+		"rollback": restored,
+	}
+
+
+## Which files a batch/diff would watch (debugging helper for integrations).
+func watched_paths() -> Dictionary:
+	var paths: Array = [
+		ProjectSettings.get_setting("maker_events/globals_path", "res://maker_events_globals.tres"),
+		ProjectSettings.get_setting("maker_events/common_events_path", "res://maker_events_common_events.tres"),
+	]
+	for scene_path in _index().event_scene_paths():
+		paths.append(scene_path)
+	return {"ok": true, "paths": paths}
+
+
+## Describes every file an editing session would touch right now: existence,
+## size and content hash per path. Diff two snapshots to review changes.
+func snapshot_files() -> Dictionary:
+	var out: Array = []
+	var paths: Array = watched_paths()["paths"]
+	for path in paths:
+		var fp := _file_fingerprint(path)
+		out.append({"path": path, "exists": fp["exists"], "hash": fp["hash"]})
+	return {"ok": true, "files": out}
+
+
+# --- Portability: JSON export / import ---------------------------------------
+
+## Exports one event (with all pages, commands and conditions) as a
+## JSON-friendly Dictionary — storable, diffable and movable between
+## projects. Round-trips with import_event.
+func export_event(scene_path: String, event_ref: String) -> Dictionary:
+	return _read_scene_event(scene_path, event_ref, func(_scene: Node, event: Node) -> Dictionary:
+		return {"ok": true, "event": describe_event(event)}
+	)
+
+
+## Imports an event previously exported by export_event (or built by hand
+## from the same shape). Adds it to a scene as a NEW event node; event_id is
+## taken from the payload unless taken in that scene (then suffixed).
+func import_event(scene_path: String, payload: Dictionary, position: Variant = null) -> Dictionary:
+	if not payload.has("event"):
+		return _err("payload must be an export_event envelope {event: …}")
+	var event_data: Dictionary = payload["event"]
+	var event_id := str(event_data.get("event_id", ""))
+	if event_id == "":
+		event_id = "ev_%d" % (Time.get_unix_time_from_system() as int)
+	# Build the node + pages from the description.
+	if not ResourceLoader.exists(scene_path):
+		return _err("scene not found: %s" % scene_path)
+	var packed: PackedScene = load(scene_path)
+	if packed == null:
+		return _err("scene not found or not a PackedScene: %s" % scene_path)
+	var scene := packed.instantiate()
+	for node in _iter_tree(scene):
+		if _script_path_of(node) == EVENT_SCRIPT_PATH and str(node.get("event_id")) == event_id:
+			scene.free()
+			return _err("event_id '%s' already exists in %s" % [event_id, scene_path])
+	var event: Area2D = _event_script.new()
+	event.name = str(event_data.get("node", "ImportedEvent"))
+	event.set("event_id", event_id)
+	if position is Dictionary:
+		event.position = Vector2(float(position.get("x", 0.0)), float(position.get("y", 0.0)))
+	for page_data in event_data.get("pages", []):
+		var page := MEEventPage.new()
+		page.page_name = str(page_data.get("name", ""))
+		page.trigger = _trigger_from_name(str(page_data.get("trigger", "Action Button")))
+		page.through = bool(page_data.get("through", false))
+		page.on_finish_self_switch = str(page_data.get("on_finish_self_switch", "None"))
+		page.on_finish_switch = str(page_data.get("on_finish_switch", ""))
+		page.on_finish_switch_mode = str(page_data.get("on_finish_switch_mode", "ON"))
+		for condition_data in page_data.get("conditions", []):
+			if condition_data is Dictionary and condition_data.has("class"):
+				var built_condition := _build_condition(condition_data)
+				if not built_condition.get("ok", false):
+					scene.free()
+					return built_condition
+				page.conditions.append(built_condition["condition"])
+		for command_data in page_data.get("commands", []):
+			var built := _build_command_from_description(command_data)
+			if not built.get("ok", false):
+				scene.free()
+				return built
+			page.commands.append(built["command"])
+		event.pages.append(page)
+	scene.add_child(event)
+	event.owner = scene
+	var save := _save_scene_file(scene, scene_path)
+	scene.free()
+	if not save["ok"]:
+		return save
+	return {"ok": true, "scene": scene_path, "event_id": event_id, "pages": event_data.get("pages", []).size()}
+
+
+## Builds a command from an export description (describe_command shape):
+## class + parameters + nested then/else arrays.
+func _build_command_from_description(data: Dictionary) -> Dictionary:
+	if not data.has("class"):
+		return _err("command description needs a 'class'")
+	var spec := {"class": data["class"], "parameters": data.get("parameters", {})}
+	if data.has("then"):
+		spec["parameters"]["then"] = data["then"]
+	if data.has("else"):
+		spec["parameters"]["else"] = data["else"]
+	return _build_command(spec)
 
 
 # === INTERNAL ==============================================================

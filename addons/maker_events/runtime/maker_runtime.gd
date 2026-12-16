@@ -33,9 +33,10 @@ signal text_started(text: String, speaker: String)
 signal text_finished(text: String, speaker: String)
 signal choice_made(variable_name: String, index: int)
 
-const SAVE_SCHEMA := 1
+const SAVE_SCHEMA := 2
 const SELF_SWITCH_LETTERS := ["A", "B", "C", "D"]
 const DIALOGUE_PROVIDERS := ["auto", "dialogic", "dialogue_manager", "builtin"]
+const FIRST_MIGRABLE_SCHEMA := 1
 
 # --- Event state -----------------------------------------------------------
 
@@ -50,6 +51,10 @@ var _self_switches: Dictionary = {}
 
 ## Page run counters: "<scene>::<event key>::<page name>" -> int.
 var _run_counts: Dictionary = {}
+
+## Event-scoped variables: "<scene>::<event key>" -> { name: value }.
+## Set with Set Local Var, read anywhere through the same event's context.
+var _local_vars: Dictionary = {}
 
 # --- Plug & play handlers --------------------------------------------------
 
@@ -78,6 +83,7 @@ var _blocking_runs: int = 0
 
 func _ready() -> void:
 	randomize()
+	register_migration(1, _migrate_1_to_2)
 	if use_default_handlers():
 		install_default_handlers()
 	get_agent()
@@ -169,13 +175,43 @@ func get_switch(switch_name: String) -> bool:
 func set_variable(variable_name: String, value: Variant) -> void:
 	if variable_name == "":
 		return
-	variables[variable_name] = value
-	_mirror_to_dialogic(variable_name, value)
+	variables[variable_name] = _coerce_to_declared_type(variable_name, value)
+	_mirror_to_dialogic(variable_name, variables[variable_name])
 	state_changed.emit()
 
 
 func get_variable(variable_name: String) -> Variant:
-	return variables.get(variable_name, 0)
+	if not variables.has(variable_name):
+		return _declared_default(variable_name)
+	return variables[variable_name]
+
+
+## Coerces `value` to the variable's declared type (from MEGlobals). Unknown
+## names and `any`-typed variables pass through untouched — v1.2.x projects
+## keep full Variant freedom until they declare types.
+func _coerce_to_declared_type(variable_name: String, value: Variant) -> Variant:
+	var globals := _load_globals_resource()
+	if globals == null or not globals.has_variable(variable_name):
+		return value
+	var declared_type: String = globals.get_variable_type(variable_name)
+	if declared_type == "" or declared_type == "any":
+		return value
+	return MEGlobals.coerce_default(declared_type, value)
+
+
+## The declared default for a variable (MEGlobals), else 0 — v1.2.x behaviour.
+func _declared_default(variable_name: String) -> Variant:
+	var globals := _load_globals_resource()
+	if globals != null and globals.has_variable(variable_name):
+		var default_value: Variant = globals.get_variable_effective_default(variable_name)
+		if default_value != null:
+			return default_value
+	return 0
+
+## The globals resource, loaded fresh (cheap: ResourceLoader caches) or null.
+func _load_globals_resource() -> MEGlobals:
+	var path: String = ProjectSettings.get_setting("maker_events/globals_path", "res://maker_events_globals.tres")
+	return load(path) as MEGlobals if ResourceLoader.exists(path) else null
 
 
 func set_self_switch(key: String, letter: String, value: bool) -> void:
@@ -191,6 +227,64 @@ func get_self_switch(key: String, letter: String) -> bool:
 	if not _self_switches.has(key):
 		return false
 	return _self_switches[key].get(letter, false)
+
+
+# --- Local variables (event-scoped) -------------------------------------------
+
+## Sets an event-scoped variable (does not touch the global store).
+func set_local_var(key: String, local_name: String, value: Variant) -> void:
+	if key == "" or local_name == "":
+		return
+	if not _local_vars.has(key):
+		_local_vars[key] = {}
+	_local_vars[key][local_name] = value
+	state_changed.emit()
+
+
+## Reads an event-scoped variable (`fallback` when never set).
+func get_local_var(key: String, local_name: String, fallback: Variant = null) -> Variant:
+	if not _local_vars.has(key):
+		return fallback
+	return (_local_vars[key] as Dictionary).get(local_name, fallback)
+
+
+## Clears every local variable of one event (used when its state is reset).
+func clear_local_vars(key: String) -> void:
+	if _local_vars.has(key):
+		_local_vars.erase(key)
+		state_changed.emit()
+
+
+## Moves all saved state of one event (self switches, run counters, local
+## variables) from the `old_key` identity to `new_key`. Called by
+## `MEAgentAPI.rename_event_id()` so renaming an event no longer wipes the
+## player's progress — the v1.2.x caveat. Keys follow event_key() format
+## `"<scene path>::<identity>"`; when only the identity part is given, the
+## current scene's path is prepended.
+func migrate_event_state(old_key: String, new_key: String) -> void:
+	if old_key == "" or new_key == "" or old_key == new_key:
+		return
+	var from := old_key
+	var to := new_key
+	if not from.contains("::") and get_tree() != null and get_tree().current_scene != null:
+		var scene_path: String = get_tree().current_scene.scene_file_path
+		from = "%s::%s" % [scene_path, old_key]
+		to = "%s::%s" % [scene_path, new_key]
+	if _self_switches.has(from):
+		_self_switches[to] = _self_switches[from]
+		_self_switches.erase(from)
+	if _local_vars.has(from):
+		_local_vars[to] = _local_vars[from]
+		_local_vars.erase(from)
+	var stale_keys: Array = []
+	for key in _run_counts:
+		if str(key).begins_with(from + "::"):
+			var suffix: String = str(key).substr(from.length())
+			_run_counts[to + suffix] = _run_counts[key]
+			stale_keys.append(key)
+	for key in stale_keys:
+		_run_counts.erase(key)
+	state_changed.emit()
 
 
 ## How many times a page has finished running (useful for "first visit" logic).
@@ -222,39 +316,115 @@ func save_data() -> Dictionary:
 		"variables": variables,
 		"self_switches": self_on,
 		"run_counts": _run_counts,
+		"local_vars": _local_vars,
 	}
 
 
-## Restores state saved by `save_data()`. Returns false (keeping current
-## state) when the dictionary is not valid MakerEvents save data.
+# --- Save migrations ---------------------------------------------------------
+
+## Registered migrations: from_version -> [Callable(data) -> data].
+## Games and addons can add their own with register_migration().
+var _migrations: Dictionary = {}
+
+
+## Registers a save-data migration. `migration` receives the save Dictionary
+## (already migrated up to `from_version - 1`) and returns the upgraded one.
+## Example — v1 data that stored a quest stage on a switch:
+##   register_migration(1, func(data: Dictionary) -> Dictionary:
+##       data["switches"]["quest_stage"] = data["switches"].get("quest_on", false)
+##       return data)
+func register_migration(from_version: int, migration: Callable) -> void:
+	if not _migrations.has(from_version):
+		_migrations[from_version] = []
+	_migrations[from_version].append(migration)
+
+
+## Built-in migration 1 → 2: v2 adds `local_vars` (event-scoped variables).
+## v1 saves simply load with an empty local store.
+func _migrate_1_to_2(data: Dictionary) -> Dictionary:
+	if not data.has("local_vars") or not data["local_vars"] is Dictionary:
+		data["local_vars"] = {}
+	return data
+
+
+## Applies every registered migration step needed to reach SAVE_SCHEMA.
+## Returns the migrated dictionary, or an empty Dictionary when the data is
+## too old / malformed to migrate.
+func _migrate_save_data(data: Dictionary) -> Dictionary:
+	var version := int(data.get("schema", 0))
+	if version <= 0:
+		return {}
+	if version > SAVE_SCHEMA:
+		return {}  # saved by a newer runtime — refuse rather than corrupt
+	if version == SAVE_SCHEMA:
+		return data
+	while version < SAVE_SCHEMA:
+		if version < FIRST_MIGRABLE_SCHEMA:
+			return {}
+		for migration: Callable in _migrations.get(version, []):
+			data = migration.call(data)
+		if not data is Dictionary:
+			return {}
+		version += 1
+		data["schema"] = version
+	if not data.has("local_vars"):
+		data["local_vars"] = {}
+	return data
+
+
+## Restores state saved by `save_data()`. Old saves are migrated through the
+## registered chain instead of being rejected. Returns false (keeping current
+## state) when the dictionary is not valid MakerEvents save data or comes
+## from an unmigratable version.
 func load_data(data: Dictionary) -> bool:
-	if not data.has("schema") or int(data["schema"]) != SAVE_SCHEMA:
+	if not data.has("schema"):
 		return false
 	for field in ["switches", "variables", "self_switches", "run_counts"]:
 		if not data.has(field) or not data[field] is Dictionary:
 			return false
-	switches = data["switches"].duplicate()
-	variables = data["variables"].duplicate()
-	_run_counts = data["run_counts"].duplicate()
+	var migrated := _migrate_save_data(data.duplicate(true))
+	if migrated.is_empty():
+		return false
+	switches = migrated["switches"].duplicate()
+	variables = migrated["variables"].duplicate()
+	_run_counts = migrated["run_counts"].duplicate()
 	_self_switches = {}
-	for key in data["self_switches"]:
-		var letters: Variant = data["self_switches"][key]
+	for key in migrated["self_switches"]:
+		var letters: Variant = migrated["self_switches"][key]
 		if letters is Array:
 			_self_switches[key] = {}
 			for letter in letters:
 				if SELF_SWITCH_LETTERS.has(str(letter)):
 					_self_switches[key][str(letter)] = true
+	_local_vars = (migrated.get("local_vars", {}) as Dictionary).duplicate()
 	_sync_all_to_dialogic()
 	state_changed.emit()
 	return true
 
 
-## Fresh game: clears all switches, variables, self switches and counters.
+## Which migrations a given save dictionary would need (0 = none, -1 = none
+## possible). Useful for "save from v1.2.1 detected, will migrate" UIs.
+func save_migration_steps(data: Dictionary) -> int:
+	var version := int(data.get("schema", 0))
+	if version <= 0 or version > SAVE_SCHEMA or version < FIRST_MIGRABLE_SCHEMA:
+		return -1
+	return SAVE_SCHEMA - version
+
+
+## Fresh game: switches and variables reset to their *declared defaults*
+## (MEGlobals), or false/empty when nothing is declared.
 func reset() -> void:
 	switches = {}
 	variables = {}
 	_self_switches = {}
 	_run_counts = {}
+	_local_vars = {}
+	var globals := _load_globals_resource()
+	if globals != null:
+		for switch_name in globals.switches:
+			switches[switch_name] = globals.get_switch_effective_default(switch_name)
+		for variable_name in globals.variables:
+			variables[variable_name] = globals.get_variable_effective_default(variable_name)
 	state_changed.emit()
 
 
@@ -464,6 +634,11 @@ func _run_dm_dialogue(resource_path: String) -> void:
 ## Text lines show the box and wait for the accept action; a line in
 ## brackets starts a choice, the "( … )" lines under it list the options and
 ## the picked index lands in `choice_variable`.
+##
+## v2.0.0 localization: a line wrapped in braces — `{GREETING_KEY}` — is a
+## translation key: it shows `tr(key)` (the key itself when no translation
+## exists), so projects keep one dialogue file per language via Godot's
+## gettext/CSV system. Applies to lines, choice prompts and options.
 func _run_builtin_text(timeline_path: String) -> void:
 	var raw := _builtin_text_of(timeline_path)
 	if raw.strip_edges() == "":
@@ -489,7 +664,7 @@ func _run_builtin_text(timeline_path: String) -> void:
 					i += 1
 				else:
 					break
-			await _show_builtin_choice(prompt, options)
+			await _show_builtin_choice(_maybe_tr(prompt), _maybe_tr_each(options))
 			continue
 		var speaker := ""
 		var text := trimmed
@@ -499,8 +674,23 @@ func _run_builtin_text(timeline_path: String) -> void:
 			if head.is_valid_identifier() or head.length() <= 24:
 				speaker = head
 				text = trimmed.substr(colon + 1).strip_edges()
-		await _show_builtin_line(text, speaker)
+		await _show_builtin_line(_maybe_tr(text), speaker)
 		i += 1
+
+
+## `{KEY}` → tr(KEY); anything else returns unchanged. The key shows as-is
+## when the project has no translation for it (standard Godot tr fallback).
+func _maybe_tr(text: String) -> String:
+	if text.begins_with("{") and text.ends_with("}") and text.length() > 2:
+		return tr(text.substr(1, text.length() - 2))
+	return text
+
+
+func _maybe_tr_each(options: Array) -> Array:
+	var out: Array = []
+	for option in options:
+		out.append(_maybe_tr(str(option)))
+	return out
 
 
 func _builtin_text_of(path: String) -> String:
@@ -727,6 +917,8 @@ var _running_event: Node = null
 
 ## Runs `event`'s page once. `blocking` events lock (`is_busy()` true) and
 ## emit started/finished; parallel runs are silent. Returns when done.
+## v2.0.0: pages with `inherits_from` run the parent page's command list
+## around their own (see MEEventPage.inherits_from).
 func run_page_once(event: Node, page: MEEventPage, blocking := true) -> void:
 	if event == null or page == null:
 		return
@@ -736,13 +928,50 @@ func run_page_once(event: Node, page: MEEventPage, blocking := true) -> void:
 		_blocking_runs += 1
 		_running_event = event
 		event_started.emit(event)
-	await run_command_list(page.commands, ctx)
+	await _run_page_with_inheritance(event, page, ctx)
 	_apply_on_finish(ctx, page)
 	_count_run(event, page)
 	if blocking:
 		_blocking_runs -= 1
 		_running_event = null
 		event_finished.emit(event, true)
+
+
+## Runs a page honoring inheritance: the parent list first (recursively —
+## chains are followed), then the page's own commands; `parent_runs_last`
+## flips the order. Parent commands run in the SAME context, so self
+## switches and local vars belong to the calling event.
+func _run_page_with_inheritance(event: Node, page: MEEventPage, ctx: MEContext) -> void:
+	var parent := _resolve_inherited_page(event, page)
+	if parent != null and parent != page:
+		if page.parent_runs_last:
+			await run_command_list(page.commands, ctx)
+			await _run_page_with_inheritance(event, parent, ctx)
+		else:
+			await _run_page_with_inheritance(event, parent, ctx)
+			await run_command_list(page.commands, ctx)
+	else:
+		await run_command_list(page.commands, ctx)
+
+
+## Resolves the page named by `inherits_from`: another page of the same
+## event by page_name, or "common:<name>" for a common event page.
+## Cycles are cut at depth 8 (a chain longer than that is a design error and
+## logs once instead of hanging the game).
+func _resolve_inherited_page(event: Node, page: MEEventPage, depth: int = 0) -> MEEventPage:
+	if page == null or page.inherits_from == "" or depth > 8:
+		if depth > 8:
+			push_warning("MakerEvents: inheritance chain longer than 8 at page '%s' — cut to avoid infinite loop." % page.page_name)
+		return null
+	var target_name: String = page.inherits_from
+	if target_name.begins_with("common:"):
+		var common_page := find_common_event(target_name.substr("common:".length()))
+		return common_page
+	var pages: Array = event.get("pages")
+	for candidate in pages:
+		if candidate != null and candidate.page_name == target_name:
+			return candidate
+	return null
 
 
 ## Runs a list of commands to completion, handling label jumps inside it.

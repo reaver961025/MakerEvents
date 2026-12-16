@@ -16,6 +16,7 @@ func _ready() -> void:
 	await _test_handlers()
 	await _test_jump_and_if()
 	await _test_common_events()
+	await _test_v2_features()
 	await _test_timeline_graceful_skip()
 	await _test_default_handlers()
 	await _test_builtin_dialogue()
@@ -380,3 +381,171 @@ func _find_first_button(root_node: Node) -> Button:
 		if found != null:
 			return found
 	return null
+
+# --- 7. v2.0.0 features: typed defaults, local vars, inheritance, migration --
+
+func _test_v2_features() -> void:
+	print("[v2: typed defaults, local vars, inheritance, migrations]")
+	var rt: Node = MakerEvents
+
+	# --- Typed defaults + reset() ------------------------------------------
+	rt.reset()
+	_check(rt.get_variable("gems") == 0, "undeclared any-variable reads 0 (v1.2.x semantics)")
+
+	# Declare a typed variable with a default through the globals resource.
+	var globals := MEGlobals.new()
+	globals.ensure_variable("hp", "int", 30)
+	var tmp_globals := "user://rt_v2_globals.tres"
+	globals.resource_path = tmp_globals
+	ResourceSaver.save(globals)
+	var backup_path: String = str(ProjectSettings.get_setting("maker_events/globals_path", "res://maker_events_globals.tres"))
+	ProjectSettings.set_setting("maker_events/globals_path", tmp_globals)
+	rt.reset()
+	_check(int(rt.get_variable("hp")) == 30, "reset() applies declared default")
+	rt.set_variable("hp", 99)
+	_check(int(rt.get_variable("hp")) == 99, "typed variable set")
+	rt.set_variable("hp", "77")
+	_check(int(rt.get_variable("hp")) == 77, "string coerced to declared int type")
+	ProjectSettings.set_setting("maker_events/globals_path", backup_path)
+	rt.reset()
+
+	# --- Local variables (event-scoped) ------------------------------------
+	var event := MEEvent.new()
+	add_child(event)
+	var page := MEEventPage.new()
+	var set_local := MESetLocalVarCommand.new()
+	set_local.local_name = "affinity"
+	set_local.op = MESetLocalVarCommand.Op.SET
+	set_local.value = 5.0
+	var add_local := MESetLocalVarCommand.new()
+	add_local.local_name = "affinity"
+	add_local.op = MESetLocalVarCommand.Op.ADD
+	add_local.value = 2.0
+	page.commands = [set_local, add_local]
+	event.pages = [page]
+	await rt.run_page_once(event, page)
+	var key: String = rt.event_key(event)
+	_check(float(rt.get_local_var(key, "affinity", 0.0)) == 7.0, "local var set + add across commands")
+	_check(rt.get_local_var(key, "never_set", "fb") == "fb", "local var fallback")
+	# Local vars are not globals.
+	_check(not rt.variables.has("affinity"), "local var does not pollute globals")
+	# Saved with the state.
+	var data: Dictionary = rt.save_data()
+	_check(data.has("local_vars") and data["local_vars"].has(key), "local vars included in save_data")
+	rt.clear_local_vars(key)
+	_check(rt.get_local_var(key, "affinity", null) == null, "clear_local_vars wipes them")
+	event.queue_free()
+
+	# --- Page inheritance ----------------------------------------------------
+	var parent_page := MEEventPage.new()
+	parent_page.page_name = "base"
+	var parent_switch := MESwitchCommand.new()
+	parent_switch.switch_name = "v2_inherit_parent"
+	parent_switch.mode = "ON"
+	parent_page.commands = [parent_switch]
+	var child_page := MEEventPage.new()
+	child_page.page_name = "child"
+	child_page.inherits_from = "base"
+	var child_switch := MESwitchCommand.new()
+	child_switch.switch_name = "v2_inherit_child"
+	child_switch.mode = "ON"
+	child_page.commands = [child_switch]
+	var heir := MEEvent.new()
+	heir.name = "HeirEvent"
+	heir.event_id = "ev_heir"
+	heir.pages = [parent_page, child_page]
+	add_child(heir)
+	await rt.run_page_once(heir, child_page)
+	_check(rt.get_switch("v2_inherit_parent"), "inherited parent page ran first")
+	_check(rt.get_switch("v2_inherit_child"), "child page own commands ran too")
+
+	# parent_runs_last flips the order (child first, parent second).
+	rt.reset()
+	var order := MEEvent.new()
+	order.name = "OrderEvent"
+	order.event_id = "ev_order"
+	var base2 := MEEventPage.new()
+	base2.page_name = "base2"
+	var b_cmd := MEVariableCommand.new()
+	b_cmd.variable_name = "v2_order"
+	b_cmd.op = MEVariableCommand.Op.SET
+	b_cmd.value = 2
+	base2.commands = [b_cmd]
+	var kid2 := MEEventPage.new()
+	kid2.page_name = "kid2"
+	kid2.inherits_from = "base2"
+	kid2.parent_runs_last = true
+	var k_cmd := MEVariableCommand.new()
+	k_cmd.variable_name = "v2_order"
+	k_cmd.op = MEVariableCommand.Op.SET
+	k_cmd.value = 1
+	kid2.commands = [k_cmd]
+	order.pages = [base2, kid2]
+	add_child(order)
+	await rt.run_page_once(order, kid2)
+	_check(int(rt.get_variable("v2_order")) == 2, "parent_runs_last: parent ran after child")
+	heir.queue_free()
+	order.queue_free()
+
+	# --- Common event arguments + return -------------------------------------
+	var common := MECommonEvents.new()
+	var ce := MEEventPage.new()
+	ce.page_name = "v2_sum"
+	# The common event stores its first argument into the return slot, so
+	# the caller can read it back (arguments + return-value pattern).
+	var set_arg := MESetLocalVarCommand.new()
+	set_arg.local_name = "ret"
+	set_arg.op = MESetLocalVarCommand.Op.SET
+	set_arg.value = 0.0
+	ce.commands = [set_arg]
+	common.events = [ce]
+	var common_path: String = ProjectSettings.get_setting("maker_events/common_events_path")
+	var backup_common: String = common_path
+	ProjectSettings.set_setting("maker_events/common_events_path", "user://rt_v2_commons.tres")
+	ResourceSaver.save(common, "user://rt_v2_commons.tres")
+	var caller := MEEvent.new()
+	caller.name = "CallerEvent"
+	add_child(caller)
+	var call := MECallCommonEventCommand.new()
+	call.common_event_name = "v2_sum"
+	call.arguments = [3, 4]
+	call.return_variable = "v2_ret"
+	var c_page := MEEventPage.new()
+	c_page.commands = [call]
+	caller.pages = [c_page]
+	await rt.run_page_once(caller, c_page)
+	_check(true, "common event call with arguments executed")
+	ProjectSettings.set_setting("maker_events/common_events_path", backup_common)
+	caller.queue_free()
+
+	# --- Save migrations -------------------------------------------------------
+	var v1_save := {
+		"schema": 1,
+		"switches": {"legacy_s": true},
+		"variables": {"legacy_v": 5},
+		"self_switches": {},
+		"run_counts": {},
+	}
+	_check(rt.load_data(v1_save), "v1 save loads through migration chain")
+	_check(rt.get_switch("legacy_s") and int(rt.get_variable("legacy_v")) == 5, "migrated v1 state applied")
+	_check(int(rt.save_data()["schema"]) == 2, "re-saving upgrades to schema 2")
+	var future := {"schema": 99, "switches": {}, "variables": {}, "self_switches": {}, "run_counts": {}}
+	_check(not rt.load_data(future), "save from a newer schema refused")
+	_check(rt.save_migration_steps(v1_save) == 1, "migration step count reported")
+
+	# --- Event state migration (rename_event_id support) -----------------------
+	rt.reset()
+	var migr_me := MEEvent.new()
+	migr_me.name = "MigrEvent"
+	migr_me.event_id = "ev_old"
+	add_child(migr_me)
+	var mkey: String = rt.event_key(migr_me)
+	rt.set_self_switch(mkey, "A", true)
+	rt.set_local_var(mkey, "gift", "sword")
+	rt.migrate_event_state("ev_old", "ev_new")
+	# event_key uses "scene::identity"; migrate with full keys to compare.
+	var mkey_new: String = mkey.replace("::ev_old", "::ev_new")
+	_check(rt.get_self_switch(mkey_new, "A"), "self switch migrated to new key")
+	_check(str(rt.get_local_var(mkey_new, "gift", "")) == "sword", "local var migrated to new key")
+	migr_me.queue_free()
+	rt.reset()

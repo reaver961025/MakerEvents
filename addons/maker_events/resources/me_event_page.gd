@@ -47,6 +47,20 @@ var trigger: int = Trigger.ACTION_BUTTON
 ## (MV's "Through" option).
 @export var through: bool = false
 
+@export_group("Inheritance")
+
+## Optional name of another page of the same event (or of a common event,
+## prefixed "common:<name>") whose commands this page inherits and *extends*:
+## at run time the inherited list executes first, then this page's own
+## commands — like a mixin. Rename the inherited page and the link follows
+## (the Agent API's find_usages reports page-inheritance links).
+## "" = no inheritance (default).
+@export var inherits_from: String = ""
+
+## When true and the page inherits, the parent's commands run AFTER this
+## page's own commands instead of before.
+@export var parent_runs_last: bool = false
+
 @export_group("On Finish")
 
 ## Local switch set to ON when the page's command list finishes ("None" = none).

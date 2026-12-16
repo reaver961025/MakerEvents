@@ -1,5 +1,95 @@
 # Changelog
 
+## 2.0.0 — 2026-12-16
+
+The **anti-RPG-Maker release**: every silent foot-gun the 1.x series (and
+RPG Maker MV/MZ itself) allowed is now guarded, typed or refactored, in one
+breaking-free upgrade. 286 headless checks (93 compile + 71 runtime + 122
+agent API) pass on Godot 4.7.
+
+### The two headline fixes
+
+- **Renaming no longer breaks anything.** v1.2.x identified switches,
+  variables and common events by name but had no rename operation —
+  renaming a common event from the editor silently broke every
+  `MECallCommonEventCommand` pointing at it. v2.0.0 ships
+  `MEProjectIndex`, a project-wide reference index:
+  - `find_usages(kind, name)` — every command, condition, page on-finish
+    hook and common-event body referencing a switch, variable or common
+    event, nested If branches included;
+  - `rename_global` / `rename_common_event` — one-call refactor that
+    updates the declaration **and** every reference in every scene and
+    common event (used by both the Agent API and the editor UI);
+  - `delete_global` / `delete_common_event` — refuse while references
+    exist (force=true overrides and reports the orphans);
+  - `rename_event_id(scene, ref, new_id)` — renames the event **and
+    migrates its saved state** (self switches, run counters, local vars),
+    so renaming no longer wipes player progress.
+- **Variables are typed.** The database declares `int` / `float` /
+  `string` / `bool` / `Vector2` / `any` per variable, plus a default value
+  and a category. `reset()` restores declared defaults, writes coerce to
+  the declared type, and undeclared names keep exact v1.2.x semantics
+  (`any`, default 0) — nothing breaks, everything becomes checkable.
+  `validate_project()` reports used-but-undeclared names (typos),
+  declared-but-unused names and calls to missing common events.
+
+### New commands (28 total)
+
+`Show Choices` (with cancel branch), `Input Number`, `Input Name`,
+`Show Picture`, `Hide Picture`, `Tint Screen` (persistent, with clear),
+`Wait for Input`, `Set Local Var`. All ship with default handlers
+(overridable via `register_handler` like the rest).
+
+### Composition
+
+- **Event-scoped local variables** — per-NPC state without polluting the
+  global database; saved with the runtime state.
+- **Page inheritance** — a page can `inherits_from` another page of the
+  event (or `common:<name>`) and run its list before/after its own
+  commands (`parent_runs_last`); chains up to 8 deep, same context.
+- **Parametrized common events** — `Call Common Event` takes `arguments`
+  (readable as `ctx.vars["arg0"]`, `ctx.vars["args"]`) and a
+  `return_variable` that captures `ctx.vars["return"]`.
+- **Localization hook** — built-in dialogue lines wrapped in `{KEY}`
+  resolve through `tr()` (prompts and options included).
+
+### Save system
+
+Schema 2 with **registered migrations**: v1.2.x saves load through the
+chain instead of being rejected (`register_migration(from, fn)` for
+game-specific steps); saves from newer schemas are refused, never
+corrupted.
+
+### Agent API (MEAgentAPI)
+
+- `find_usages`, `rename_global`, `rename_common_event` (refactor),
+  `rename_event_id`, `migrate_event_state`, `set_global_meta`,
+  `validate_project`;
+- **`batch(ops)`** — atomic multi-operation edits with rollback on
+  failure and per-file fingerprints (`snapshot_files()`, `watched_paths()`);
+- **`export_event` / `import_event`** — JSON round-trip of whole events
+  between projects (duplicate event_ids are refused);
+- `upsert_global` now takes `type` / `default_value` / `category`;
+  `list_globals` reports per-entry metadata.
+
+### Editor
+
+The globals tab rebuilds on v2: renames refactor the project (with a
+report of how many references moved), deletions confirm against real
+usage counts, variables show their type, and categories render as folder
+headers. Common-event renames in the event editor refactor callers too.
+`MEEditorUtil.notify()` / `confirm_dialog()` provide the feedback UI.
+
+### Compatibility
+
+- `.tres` files from 1.2.x load as-is (name arrays unchanged); metadata
+  is additive.
+- Saves from 1.2.x migrate automatically; `save_data()["schema"]` is 2.
+- The runtime's undeclared-variable default stays 0 (1.2.x semantics);
+  `null` defaults only apply to declared types that have them.
+- `delete_global` gained a `force` parameter (default false) — the only
+  behavioral change to an existing signature.
+
 ## 1.2.1 — 2026-12-16
 
 The agent integration becomes **one GDScript object**: `MEAgentAPI` now
