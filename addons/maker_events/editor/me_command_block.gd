@@ -52,7 +52,7 @@ var _panel: PanelContainer
 var _header: HBoxContainer
 var _icon_panel: PanelContainer
 var _icon: TextureRect
-var _title_label: RichTextLabel
+var _title_label: Label
 var _fold_button: Button
 var _body: VBoxContainer
 var _body_built := false
@@ -99,11 +99,10 @@ func _init() -> void:
 	_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_icon_panel.add_child(_icon)
 
-	_title_label = RichTextLabel.new()
-	_title_label.bbcode_enabled = true
-	_title_label.fit_content = true
-	_title_label.scroll_active = false
+	_title_label = Label.new()
+	_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_header.add_child(_title_label)
 
@@ -150,12 +149,9 @@ func _fold_icon() -> Texture2D:
 func _refresh_title() -> void:
 	if command == null:
 		return
-	var summary: String = command.summary()
-	# Escape so summaries with [ ] don't become BBCode.
-	_title_label.text = "[color=#%s]%s[/color]" % [
-		_color.to_html(false) if not selected else "ffffff",
-		summary.replace("[", "&bl;").replace("]", "&br;"),
-	]
+	_title_label.text = command.summary()
+	_title_label.add_theme_color_override(
+		"font_color", Color.WHITE if selected else _color)
 
 
 func _toggle_body() -> void:

@@ -16,6 +16,7 @@
 [ext_resource type="AudioStream" path="res://examples/assets/door.wav" id="14_jrdrk"]
 [ext_resource type="Script" path="res://addons/maker_events/resources/commands/me_screen_command.gd" id="15_dg012"]
 [ext_resource type="Script" path="res://addons/maker_events/resources/commands/me_emit_signal_command.gd" id="16_xu8e7"]
+[ext_resource type="Script" path="res://addons/maker_events/resources/commands/me_if_command.gd" id="17_ifcmd"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_7q0bf"]
 radius = 7.0
@@ -32,6 +33,24 @@ timeline_path = "res://dialogic/timelines/chest_open.dtl"
 [sub_resource type="Resource" id="Resource_lavso"]
 script = ExtResource("8_t70k7")
 
+[sub_resource type="Resource" id="Resource_gatecond"]
+script = ExtResource("13_jew0x")
+switch_name = "gate_open"
+expected = false
+
+[sub_resource type="Resource" id="Resource_gateset"]
+script = ExtResource("12_wsucd")
+switch_name = "gate_open"
+
+[sub_resource type="Resource" id="Resource_gatekey"]
+script = ExtResource("11_dvtxj")
+text = "A rusty key! Behind you, the gate rumbles open."
+
+[sub_resource type="Resource" id="Resource_gateif"]
+script = ExtResource("17_ifcmd")
+condition = SubResource("Resource_gatecond")
+then_commands = Array[ExtResource("4_wusyi")]([SubResource("Resource_gateset"), SubResource("Resource_gatekey")])
+
 [sub_resource type="Resource" id="Resource_2sago"]
 script = ExtResource("10_4lcxq")
 expected = false
@@ -40,7 +59,7 @@ expected = false
 script = ExtResource("3_0ouyq")
 page_name = "Closed"
 conditions = Array[ExtResource("9_sd88c")]([SubResource("Resource_2sago")])
-commands = Array[ExtResource("4_wusyi")]([SubResource("Resource_863w4"), SubResource("Resource_xm3sw"), SubResource("Resource_lavso")])
+commands = Array[ExtResource("4_wusyi")]([SubResource("Resource_863w4"), SubResource("Resource_xm3sw"), SubResource("Resource_lavso"), SubResource("Resource_gateif")])
 
 [sub_resource type="Resource" id="Resource_shfcm"]
 script = ExtResource("11_dvtxj")

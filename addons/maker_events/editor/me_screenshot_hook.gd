@@ -59,9 +59,11 @@ static func run(plugin: EditorPlugin, panel: MEEditorPanel) -> void:
 	panel.open_event(event)
 	plugin.make_bottom_panel_item_visible(panel)
 	var editor: MEEventEditor = panel._event_editor
-	var tree_root: TreeItem = editor._commands_tree.get_root()
-	if tree_root != null and tree_root.get_child_count() > 0:
-		tree_root.get_child(0).select(0)
+	var if_block := _find_block(editor._timeline, MEIfCommand)
+	if if_block == null:
+		if_block = _first_block(editor._timeline)
+	if if_block != null:
+		editor._timeline._on_block_clicked(if_block)
 	for i in 8:
 		await plugin.get_tree().process_frame
 		printerr("ME_SHOTS: frame %d alive" % i)
@@ -77,9 +79,9 @@ static func run(plugin: EditorPlugin, panel: MEEditorPanel) -> void:
 	printerr("ME_SHOTS: shot 2 done")
 
 	# --- 03: Integrated Dialogic timeline editor ---
-	var row := _find_command_row(editor._commands_tree, MEShowTimelineCommand)
-	if row != null:
-		row.select(0)
+	var tl_block := _find_block(editor._timeline, MEShowTimelineCommand)
+	if tl_block != null:
+		editor._timeline._on_block_clicked(tl_block)
 		await plugin.get_tree().create_timer(0.8).timeout
 		await _shot(dir, "03_dialogic_editor")
 	printerr("ME_SHOTS: shot 3 done")
@@ -109,7 +111,10 @@ static func run(plugin: EditorPlugin, panel: MEEditorPanel) -> void:
 
 static func _shot(dir: String, shot_name: String) -> void:
 	# ffmpeg x11grab: robust under Xvfb (Godot's GL readback can stall there).
-	# The editor window is maximized, so a full-screen frame is the whole UI.
+	# The editor restores its saved layout asynchronously, so re-assert the
+	# full-screen window right before each frame is grabbed.
+	DisplayServer.window_set_size(Vector2i(1920, 1080))
+	DisplayServer.window_set_position(Vector2i(0, 0))
 	var out := dir.path_join(shot_name + ".png")
 	var display := OS.get_environment("DISPLAY")
 	if display == "":
@@ -138,25 +143,17 @@ static func _find_event(node: Node) -> MEEvent:
 	return null
 
 
-static func _find_command_row(tree: Tree, type: Variant) -> TreeItem:
-	var root := tree.get_root()
-	return _search_rows(root, type)
+## First MECommandBlock of the visual timeline (v2.1.0 card list).
+static func _first_block(timeline: MEVisualTimeline) -> MECommandBlock:
+	for child in timeline._area.block_list.get_children():
+		if child is MECommandBlock:
+			return child
+	return null
 
 
-static func _search_rows(item: TreeItem, type: Variant) -> TreeItem:
-	if item == null:
-		return null
-	var meta: Variant = item.get_metadata(0)
-	if meta is Dictionary and not (meta as Dictionary).is_empty():
-		var owner_res: Resource = meta.get("owner")
-		var prop: String = meta.get("prop", "")
-		var index: int = meta.get("index", -1)
-		if owner_res != null and prop != "" and index >= 0:
-			var list: Array = owner_res.get(prop)
-			if index < list.size() and is_instance_of(list[index], type):
-				return item
-	for child in item.get_children():
-		var found := _search_rows(child, type)
-		if found != null:
-			return found
+## Block whose command matches `type` (e.g. the If card, the timeline card).
+static func _find_block(timeline: MEVisualTimeline, type: Variant) -> MECommandBlock:
+	for child in timeline._area.block_list.get_children():
+		if child is MECommandBlock and is_instance_of(child.command, type):
+			return child
 	return null
