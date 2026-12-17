@@ -44,12 +44,12 @@ var _common_name_edit: LineEdit
 
 # --- Center column ---
 var _commands_header: Label
-var _commands_tree: Tree
+var _timeline: MEVisualTimeline
+var _sidebar: MECommandSidebar
 var _params_header: Label
 var _params: MEParamsPanel
 var _dialogic_editor: MEDialogicTimelineEditor
 var _picker: MECommandPicker
-var _context_menu: PopupMenu
 
 # --- Status bar ---
 var _status_target: Label
@@ -121,7 +121,7 @@ func _build_body() -> void:
 	left.add_child(_common_ui)
 	_build_common_ui(_common_ui)
 
-	# --- Center column: command list ---
+	# --- Center column: visual command timeline (Dialogic 2 style) ---
 	var center := VBoxContainer.new()
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center.add_theme_constant_override("separation", 6)
@@ -130,21 +130,19 @@ func _build_body() -> void:
 	_commands_header.text = "Event Commands"
 	_commands_header.modulate = METheme.ACCENT
 	center.add_child(_commands_header)
-	_commands_tree = Tree.new()
-	_commands_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_commands_tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_commands_tree.hide_root = true
-	_commands_tree.allow_reselect = true
-	_commands_tree.item_selected.connect(_on_command_row_selected)
-	_commands_tree.item_activated.connect(_on_command_row_selected)
-	_commands_tree.gui_input.connect(_on_commands_gui_input)
-	_commands_tree.set_column_expand(0, true)
+	_timeline = MEVisualTimeline.new()
+	_timeline.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_timeline.get_page = _active_page
+	_timeline.undo = undo
+	_timeline.selection_changed.connect(_on_timeline_selection)
+	_timeline.structure_changed.connect(_on_timeline_structure_changed)
 	var commands_card := PanelContainer.new()
 	commands_card.theme_type_variation = "MEPanel"
 	commands_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	commands_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center.add_child(commands_card)
-	commands_card.add_child(_commands_tree)
+	commands_card.add_child(_timeline)
 	var command_buttons := HBoxContainer.new()
 	command_buttons.add_theme_constant_override("separation", 4)
 	center.add_child(command_buttons)
@@ -158,6 +156,25 @@ func _build_body() -> void:
 	command_buttons.add_child(METheme.icon_button("🗑", "Delete selected command", _delete_command))
 	command_buttons.add_child(METheme.icon_button("▲", "Move up", _move_command.bind(-1)))
 	command_buttons.add_child(METheme.icon_button("▼", "Move down", _move_command.bind(1)))
+	var sidebar_toggle := Button.new()
+	sidebar_toggle.text = "»"
+	sidebar_toggle.tooltip_text = "Show / hide the command sidebar (Dialogic style event buttons)"
+	sidebar_toggle.focus_mode = Control.FOCUS_NONE
+	sidebar_toggle.toggle_mode = true
+	sidebar_toggle.button_pressed = true
+	sidebar_toggle.toggled.connect(func(on: bool) -> void:
+		_sidebar.visible = on
+		sidebar_toggle.text = "»" if on else "«"
+	)
+	command_buttons.add_child(sidebar_toggle)
+
+	# --- Command sidebar (Dialogic 2 event buttons, collapsible) ---
+	_sidebar = MECommandSidebar.new()
+	_sidebar.custom_minimum_size = Vector2(168, 0)
+	_sidebar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_sidebar.command_picked.connect(_on_sidebar_command_picked)
+	_sidebar.drag_command_started.connect(_on_sidebar_drag_started)
+	split.add_child(_sidebar)
 
 	# --- Right column: parameters + Dialogic editor ---
 	var right := VBoxContainer.new()
@@ -598,57 +615,18 @@ func _rebuild_common_list() -> void:
 
 
 func _rebuild_commands() -> void:
-	_commands_tree.clear()
 	var page := _active_page()
 	if page == null:
-		var root := _commands_tree.create_item()
-		root.set_text(0, "No page selected — create one on the left.")
-		root.set_selectable(0, false)
 		_commands_header.text = "Event Commands" if _mode == Mode.EVENT else "Common Event Commands"
+		_timeline.refill()
+		_update_status_bar()
 		return
 	if _mode == Mode.EVENT:
 		_commands_header.text = "EVENT COMMANDS  ·  page %d  ·  %s" % [_page_index + 1, page.trigger_name()]
 	else:
 		_commands_header.text = "COMMON EVENT COMMANDS  ·  %s" % page.page_label(_common_index)
-	var root := _commands_tree.create_item()
-	_append_command_rows(root, page.commands, page, "commands", 0)
+	_timeline.refill()
 	_update_status_bar()
-
-
-func _append_command_rows(parent_item: TreeItem, list: Array, owner_res: Resource, prop: String, depth: int) -> void:
-	for i in list.size():
-		var idx := i
-		var cmd: MECommand = list[i]
-		if cmd == null:
-			continue
-		var item := _commands_tree.create_item(parent_item)
-		var is_selected: bool = _selected_ref.get("owner") == owner_res \
-				and _selected_ref.get("prop") == prop \
-				and _selected_ref.get("index") == idx
-		item.set_text(0, "%s◆ %s" % ["  ".repeat(depth + 1), cmd.summary()])
-		item.set_tooltip_text(0, cmd.command_name())
-		item.set_metadata(0, {"owner": owner_res, "prop": prop, "index": idx})
-		var script: GDScript = cmd.get_script()
-		if script != null:
-			var category: String = script.category()
-			var icon := METheme.category_icon(category)
-			if icon != null:
-				item.set_icon(0, icon)
-			item.set_icon_modulate(0, METheme.category_color(category))
-		if is_selected:
-			item.select(0)
-		if cmd is MEIfCommand:
-			_append_command_rows(item, cmd.then_commands, cmd, "then_commands", depth + 1)
-			if cmd.else_commands.size() > 0:
-				var else_item := _commands_tree.create_item(parent_item)
-				else_item.set_text(0, "%s◇ Else" % "  ".repeat(depth + 1))
-				else_item.set_selectable(0, false)
-				else_item.set_custom_color(0, Color(1, 1, 1, 0.45))
-				_append_command_rows(else_item, cmd.else_commands, cmd, "else_commands", depth + 1)
-			var end_item := _commands_tree.create_item(parent_item)
-			end_item.set_text(0, "%s◇ End If" % "  ".repeat(depth + 1))
-			end_item.set_selectable(0, false)
-			end_item.set_custom_color(0, Color(1, 1, 1, 0.45))
 
 
 func _update_status_bar() -> void:
@@ -858,15 +836,9 @@ func _open_command_picker() -> void:
 
 
 func _on_command_picked(command: MECommand) -> void:
-	var page := _active_page()
-	if page == null:
+	if _active_page() == null:
 		return
-	var ref := _insertion_ref()
-	var list: Array = ref["owner"].get(ref["prop"])
-	var new_list := list.duplicate(true)
-	new_list.insert(clampi(ref["index"] + 1, 0, new_list.size()), command)
-	_commit_property(ref["owner"], ref["prop"], new_list, "MakerEvents: add %s" % command.command_name())
-	_selected_ref = {"owner": ref["owner"], "prop": ref["prop"], "index": clampi(ref["index"] + 1, 0, new_list.size() - 1)}
+	_timeline.insert_command(command, _insertion_ref())
 	_rebuild_commands()
 	_params.edit(command)
 
@@ -887,43 +859,33 @@ func _insertion_ref() -> Dictionary:
 	return {"owner": owner_res, "prop": prop, "index": index}
 
 
-func _on_command_row_selected() -> void:
-	var item := _commands_tree.get_selected()
-	if item == null:
-		return
-	var meta: Dictionary = item.get_metadata(0)
-	if meta.is_empty():
-		return
-	_selected_ref = meta
+## Sidebar button clicked: build the command and insert at the selection.
+func _on_sidebar_command_picked(script: GDScript) -> void:
+	var command: MECommand = script.new()
+	_on_command_picked(command)
+
+
+## Sidebar drag started: hand the script to the timeline as a NEW_COMMAND
+## drag — the area tracks the mouse and inserts on release.
+func _on_sidebar_drag_started(script: GDScript) -> void:
+	var area: METimelineArea = _timeline.get_area()
+	area.start_dragging(METimelineArea.DragType.NEW_COMMAND, script)
+
+
+## Timeline reported a structural change (add/move/delete/drop): rebuild
+## everything and persist through the scene changed hooks.
+func _on_timeline_structure_changed() -> void:
+	_rebuild_commands()
+
+
+## Timeline selection moved to another block: sync the params panel.
+func _on_timeline_selection(ref: Dictionary) -> void:
+	_selected_ref = ref
 	var cmd: MECommand = _selected_command()
 	_params.edit(cmd)
 
 
-## Right-click context menu on the command list (same actions as the toolbar).
-func _on_commands_gui_input(event: InputEvent) -> void:
-	if not (event is InputEventMouseButton) or not event.pressed or event.button_index != MOUSE_BUTTON_RIGHT:
-		return
-	var item := _commands_tree.get_item_at_position(_commands_tree.get_local_mouse_position())
-	if item == null:
-		return
-	var meta: Dictionary = item.get_metadata(0)
-	if meta.is_empty():
-		return
-	_selected_ref = meta
-	var cmd: MECommand = _selected_command()
-	_params.edit(cmd)
-	if _context_menu == null:
-		_context_menu = PopupMenu.new()
-		_context_menu.add_item("Insert command…", 0)
-		_context_menu.add_item("Duplicate", 1)
-		_context_menu.add_item("Delete", 2)
-		_context_menu.add_item("Move up", 3)
-		_context_menu.add_item("Move down", 4)
-		_context_menu.index_pressed.connect(_on_context_action)
-		add_child(_context_menu)
-	_context_menu.popup_on_parent(Rect2(get_global_mouse_position(), Vector2.ZERO))
-
-
+## Right-click actions (shared by the timeline's context menu and toolbar).
 func _on_context_action(index: int) -> void:
 	match index:
 		0: _open_command_picker()
@@ -934,49 +896,24 @@ func _on_context_action(index: int) -> void:
 
 
 func _duplicate_command() -> void:
-	var cmd := _selected_command()
-	if cmd == null:
-		return
-	var ref: Dictionary = _selected_ref
-	var list: Array = ref["owner"].get(ref["prop"])
-	var copy: MECommand = cmd.duplicate(true)
-	var new_list := list.duplicate(true)
-	new_list.insert(ref["index"] + 1, copy)
-	_commit_property(ref["owner"], ref["prop"], new_list, "MakerEvents: duplicate command")
-	_selected_ref = {"owner": ref["owner"], "prop": ref["prop"], "index": ref["index"] + 1}
-	_rebuild_commands()
+	_timeline.duplicate_selected()
 
 
 func _delete_command() -> void:
-	var cmd := _selected_command()
-	if cmd == null:
-		return
-	var ref: Dictionary = _selected_ref
-	var list: Array = ref["owner"].get(ref["prop"])
-	var new_list := list.duplicate(true)
-	new_list.remove_at(ref["index"])
-	_commit_property(ref["owner"], ref["prop"], new_list, "MakerEvents: delete command")
-	_selected_ref = {}
-	_rebuild_commands()
-	_params.edit(null)
+	_timeline.delete_selected()
 
 
 func _move_command(direction: int) -> void:
-	var cmd := _selected_command()
-	if cmd == null:
+	if _timeline.selected_blocks.is_empty():
 		return
-	var ref: Dictionary = _selected_ref
-	var target: int = ref["index"] + direction
+	var block: MECommandBlock = _timeline.selected_blocks[0]
+	var ref: Dictionary = block.ref
 	var list: Array = ref["owner"].get(ref["prop"])
+	var target: int = ref["index"] + direction
 	if target < 0 or target >= list.size():
 		return
-	var new_list := list.duplicate(true)
-	var moved = new_list[ref["index"]]
-	new_list.remove_at(ref["index"])
-	new_list.insert(target, moved)
-	_commit_property(ref["owner"], ref["prop"], new_list, "MakerEvents: move command")
-	_selected_ref = {"owner": ref["owner"], "prop": ref["prop"], "index": target}
-	_rebuild_commands()
+	# Reuse the drag-move machinery: moving up/down is a drop at target.
+	_timeline.move_indices_within_list(ref["owner"], ref["prop"], [ref["index"]], target + (1 if direction > 0 else 0))
 
 
 func _on_timeline_saved(_path: String) -> void:

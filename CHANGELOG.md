@@ -1,5 +1,67 @@
 # Changelog
 
+## 2.1.0 — 2026-12-17
+
+The **Dialogic 2 UI release**: the command list becomes a visual timeline of
+reorderable widget cards, with If/Else branches rendered as embedded blocks —
+the same editing experience Dialogic 2 gives its timelines, applied to RPG
+Maker events. 325 headless checks pass (98 compile + 71 runtime + 122 agent
+API + 28 visual timeline + 6 panel smoke) on Godot 4.7.2.
+
+### Visual command timeline (Dialogic 2 style)
+
+- **`MECommandBlock`** — every command is a card: category-tinted icon square,
+  live `summary()` header, and a foldable parameter body built lazily on
+  first unfold (double-click or the fold arrow). The body hosts the same
+  property editors as the Parameters panel.
+- **`MEBranchEnd`** — each If branch closes with an "end" marker bound to
+  its parent card (Dialogic's BranchEnd), and branch children are indented
+  one level: If → then children → END THEN → else children → END ELSE.
+- **`METimelineArea`** — Dialogic's manual drag & drop, cloned: press a
+  card to arm, move >6px to drag, and the area tracks the drop index from
+  the mouse Y against card midpoints while drawing the accent drop line and
+  the category-colored branch connectors (from an If card's icon down to
+  its end marker). Extra scroll space is appended below long lists so
+  dropping at the very end is always possible.
+- **`MECommandSidebar`** — the Dialogic event-button sidebar: one button
+  per command class, grouped into collapsible category sections, tinted
+  with the category color on the left border. Click inserts after the
+  selection; dragging a button onto the timeline inserts at the drop
+  position (the area resolves which list — page / then / else — the drop
+  lands in).
+- **`MEVisualTimeline`** — the orchestrator: multi-select (Ctrl-click),
+  drag-to-reorder with whole-If-subtree integrity (selected children of a
+  selected If travel inside it), duplicate/delete/move-up/move-down all
+  undoable through the editor's EditorUndoRedoManager.
+
+### Editor integration
+
+- The event editor's center column is now the visual timeline; the classic
+  command picker stays available as "+ Add Command…" for MV die-hards, and
+  the sidebar can be collapsed with the new "»" toolbar toggle.
+- The legacy Tree-based command list (and its custom drawing) is gone —
+  one code path, one look.
+- Structural operations (add/duplicate/delete/move/drop) run through the
+  timeline's single `_commit_list_change` undoable path.
+
+### Tests
+
+New `tests/visual_timeline_test.tscn` (28 checks) exercises the widgets
+headlessly: card construction and folding, embedded branch fill order and
+indentation, branch-end binding, insert-after-selection, duplicate/delete,
+visual-to-list index translation for moves, drop-target resolution into
+branches, and the sidebar's class discovery/grouping. New
+`tests/panel_smoke_test.gd` (6 checks) instantiates the full editor panel
+and opens a real event through it.
+
+```bash
+godot --headless --path . --script res://tests/compile_check.gd      # 98
+godot --headless --path . res://tests/runtime_test.tscn              # 71
+godot --headless --path . res://tests/agent_api_test.tscn            # 122
+godot --headless --path . res://tests/visual_timeline_test.tscn       # 28
+godot --headless --path . --script res://tests/panel_smoke_test.gd    # 6
+```
+
 ## 2.0.0 — 2026-12-16
 
 The **anti-RPG-Maker release**: every silent foot-gun the 1.x series (and

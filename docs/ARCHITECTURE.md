@@ -174,12 +174,20 @@ tabs on a shared theme (`me_theme.gd`):
   edited scene), then the MV layout — **left column**: page list
   (`Page 001`, `Page 002`, …) with add/duplicate/delete/reorder plus the
   trigger and *Through* options, and below it the conditions form; **center
-  column**: the command list (indented tree for If/Else blocks) with a
-  right-click context menu; **right column**: parameter form for the selected
-  command (generated from its exported properties), switching to the embedded
-  Dialogic editor when a timeline command is selected. The **command picker**
-  popup groups every registered command type by category (Message, Logic,
-  State, Audio, Movement, Scene, Advanced) like MV's tabbed command window.
+  column**: the **visual command timeline** (v2.1.0, Dialogic 2 style) —
+  every command is an `MECommandBlock` card (category-tinted icon, live
+  summary, foldable parameter body) inside an `METimelineArea` with manual
+  drag & drop; If/Else branches render as **embedded blocks** with indented
+  children and `MEBranchEnd` markers closing each branch, drawn with
+  category-colored connector lines like Dialogic's condition-to-End-Branch
+  ties; **command sidebar** (`MECommandSidebar`): one button per command
+  class in collapsible category sections, click-to-insert or drag onto the
+  timeline (drop positions resolve into page/then/else lists); **right
+  column**: parameter form for the selected command (generated from its
+  exported properties), switching to the embedded Dialogic editor when a
+  timeline command is selected. The classic **command picker** popup remains
+  via "+ Add Command…" (MV's tabbed command window), and the sidebar
+  collapses behind the "»" toolbar toggle.
 - **Common Events**: the shared `MECommonEvents` `.tres` — searchable list,
   inline renaming, same command machinery; callable from any page via
   `MECallCommonEventCommand`.

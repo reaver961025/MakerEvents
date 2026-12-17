@@ -70,6 +70,25 @@ pestaña dedicada en el panel inferior del editor, con tema visual propio.
   `export_event`/`import_event` en JSON y metadatos de tipos en
   `list_globals()`.
 
+#### Nuevo en 2.1.0 — editor visual estilo Dialogic 2
+
+- **Timeline de comandos visual**: la lista de comandos ahora son **tarjetas
+  reordenables** (widgets) con icono de color por categoría, resumen vivo y
+  cuerpo plegable de parámetros (doble clic o la flecha) — clon del editor
+  visual de timelines de Dialogic 2.
+- **If/Else embebidos**: las ramas se renderizan anidadas con sangría y
+  **marcadores "end"** que cierran cada rama, con líneas conectoras de color
+  del icono del If hasta su marcador (como Dialogic conecta condiciones con
+  su End Branch).
+- **Drag & drop completo**: arrastra tarjetas para reordenar (los subárboles
+  If viajan enteros), y arrastra botones desde el **sidebar de comandos**
+  (una columna nueva con un botón por comando, agrupados por categorías
+  plegables, con borde de color) hasta cualquier punto del timeline —
+  incluyendo *dentro* de una rama then/else.
+- **Multi-selección** con Ctrl, duplicar/borrar/mover todo con undo/redo, y
+  el botón «» plega el sidebar cuando necesitas todo el ancho.
+- El picker clásico de MV sigue disponible con "+ Add Command…".
+
 
 - **Sección de editor propia (estilo Dialogic 2)**: todo el plugin vive en una
   pestaña dedicada del panel inferior — Event Editor, Common Events,
@@ -299,6 +318,10 @@ godot --headless --path . --script res://tests/compile_check.gd
 godot --headless --path . res://tests/runtime_test.tscn
 # Battery de la Agent API (122 checks)
 godot --headless --path . res://tests/agent_api_test.tscn
+# Timeline visual estilo Dialogic (28 checks)
+godot --headless --path . res://tests/visual_timeline_test.tscn
+# Smoke del panel completo del editor (6 checks)
+godot --headless --path . --script res://tests/panel_smoke_test.gd
 ```
 
 ---
@@ -354,6 +377,25 @@ bottom panel, with its own theme.
   chain instead of being rejected (schema 2).
 - **Agent API v2**: atomic `batch()` with rollback, `snapshot_files()`,
   JSON `export_event`/`import_event` and type metadata in `list_globals()`.
+
+#### New in 2.1.0 — Dialogic 2 style visual editor
+
+- **Visual command timeline**: the command list is now **reorderable widget
+  cards** with category-tinted icons, live summaries and foldable parameter
+  bodies (double-click or the fold arrow) — a clone of Dialogic 2's visual
+  timeline editor, applied to RPG Maker events.
+- **Embedded If/Else**: branches render nested with indentation and **"end"
+  markers** closing each branch, with category-colored connector lines from
+  the If card's icon to its marker (like Dialogic ties conditions to their
+  End Branch).
+- **Full drag & drop**: drag cards to reorder (If subtrees travel whole),
+  and drag buttons from the **command sidebar** (a new column with one
+  button per command, grouped in collapsible categories with color-coded
+  left borders) anywhere on the timeline — including *inside* a then/else
+  branch.
+- **Multi-select** with Ctrl, duplicate/delete/move all undoable, and the
+  "»" toggle collapses the sidebar when you need full width.
+- The classic MV picker remains available via "+ Add Command…".
 
 
 - **A dedicated editor section (Dialogic 2 style)**: the whole plugin lives in
@@ -582,6 +624,10 @@ godot --headless --path . --script res://tests/compile_check.gd
 godot --headless --path . res://tests/runtime_test.tscn
 # Agent API battery (122 checks)
 godot --headless --path . res://tests/agent_api_test.tscn
+# Dialogic-style visual timeline (28 checks)
+godot --headless --path . res://tests/visual_timeline_test.tscn
+# Full editor panel smoke (6 checks)
+godot --headless --path . --script res://tests/panel_smoke_test.gd
 ```
 
 ### Acknowledgements
