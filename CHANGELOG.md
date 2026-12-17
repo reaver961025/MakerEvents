@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.1.1 — 2026-12-17
+
+Hotfix release for the Agent API, plus real editor screenshots for the 2.1.0
+UI. 340 headless checks pass (98 compile + 71 runtime + 137 agent API +
+28 visual timeline + 6 panel smoke) on Godot 4.7.2 — the agent battery now
+runs **complete**: a silent runtime crash had been aborting its common-events
+section in every earlier run, hiding two real bugs.
+
+### Fixed — Agent API
+
+- **`export_event`/`import_event` round-trip with If commands**: the export
+  embedded live command objects for `then_commands`/`else_commands` (import
+  rejected them: "command spec must be a Dictionary") and described an
+  embedded condition as its `resource_path`, which is empty for sub-resources.
+  Branches now travel as `then`/`else` description arrays and the condition
+  as a `{class, parameters}` spec — the same shape `add_command` accepts.
+- **`import_event` silent data loss**: the imported node reused the source
+  node's name; a name collision made `PackedScene.pack` silently drop the
+  duplicate and the save "succeeded" without the event. Names are now
+  uniquified (`Chest_2`, `Chest_3`, …), mirroring `create_event`.
+- Editor screenshots regenerated (`me_screenshot_hook.gd` updated to the
+  2.1.0 visual timeline API); the demo chest now ends with an embedded If
+  that opens the gate, so the demo is completable end-to-end.
+
+### Agent API contract, now documented
+
+- Command indices are **top-level** (`update_command(..., 1)` addresses the
+  second top-level command; branch depth does not count).
+- Branch content is edited by rewriting the If's `then`/`else` arrays through
+  `update_command`/`update_common_command` — verified by a new battery check.
+
 ## 2.1.0 — 2026-12-17
 
 The **Dialogic 2 UI release**: the command list becomes a visual timeline of

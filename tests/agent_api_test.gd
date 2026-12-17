@@ -135,6 +135,10 @@ func _test_common_events() -> void:
 	print("[common events]")
 	_common_path_backup = ProjectSettings.get_setting("maker_events/common_events_path")
 	ProjectSettings.set_setting("maker_events/common_events_path", "user://agent_commons.tres")
+	# A previously interrupted run leaves the commons file behind; clear the
+	# fixtures so counts below stay deterministic.
+	_api.delete_common_event("agent_ce", true)
+	_api.delete_common_event("agent_ce_renamed", true)
 
 	var created := _api.create_common_event("agent_ce", [
 		{"class": "MESwitchCommand", "parameters": {"switch_name": "agent_ce_switch", "mode": "ON"}},
@@ -168,7 +172,7 @@ func _test_common_events() -> void:
 	_check_env(inserted, "add_common_command at position 1")
 	_check(inserted.get("index", -1) == 1, "inserted at requested index")
 
-	var updated := _api.update_common_command("agent_ce", 4, {"seconds": 1.5})
+	var updated := _api.update_common_command("agent_ce", 3, {"seconds": 1.5})
 	_check_env(updated, "update_common_command")
 	_check(float(updated.get("command", {}).get("parameters", {}).get("seconds", 0.0)) == 1.5,
 			"parameter persisted")
@@ -250,6 +254,18 @@ func _test_scene_editing() -> void:
 	_check_env(updated, "update_command mode via enum-name string")
 	_check(str(updated.get("command", {}).get("parameters", {}).get("mode")) == "OFF",
 			"mode persisted as OFF")
+
+	# Branch children are addressed by rewriting the If's then/else arrays.
+	var branch_rewrite := _api.update_command(scratch_path, "ev_agent2", 0, 0, {
+		"then": [{"class": "MECommentCommand", "parameters": {"text": "rewritten branch"}}],
+	})
+	_check_env(branch_rewrite, "update_command rewrites If then-branch")
+	if branch_rewrite.get("ok", false):
+		var then_arr: Array = branch_rewrite["command"].get("then", [])
+		_check(then_arr.size() == 1 and str(then_arr[0].get("class")) == "MECommentCommand",
+				"branch rewrite replaced then content")
+	else:
+		_check(false, "branch rewrite replaced then content")
 
 	var moved := _api.move_command(scratch_path, "ev_agent2", 0, 1, 0)
 	_check_env(moved, "move_command 1 -> 0")

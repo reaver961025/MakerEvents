@@ -207,9 +207,27 @@ func describe_command(cmd: MECommand) -> Dictionary:
 		"parameters": _plain_params(cmd),
 	}
 	if cmd is MEIfCommand:
+		# Branches travel as description arrays under "then"/"else"; the raw
+		# parameter arrays would embed live command objects that import can't
+		# rebuild (they also collide with the branch keys on the way back).
+		entry["parameters"].erase("then_commands")
+		entry["parameters"].erase("else_commands")
 		entry["then"] = _describe_commands(cmd.then_commands)
 		entry["else"] = _describe_commands(cmd.else_commands)
+		# An embedded condition resource has no resource_path, so describe it
+		# as a condition spec (the same shape add_command accepts).
+		entry["parameters"]["condition"] = _describe_condition(cmd.condition)
 	return entry
+
+
+## {class, parameters} spec for one condition, or null.
+func _describe_condition(condition: MECondition) -> Variant:
+	if condition == null:
+		return null
+	return {
+		"class": condition.get_script().get_global_name(),
+		"parameters": _plain_params(condition),
+	}
 
 
 # === SCENES & EVENTS (write) ===============================================
@@ -1115,7 +1133,21 @@ func import_event(scene_path: String, payload: Dictionary, position: Variant = n
 			scene.free()
 			return _err("event_id '%s' already exists in %s" % [event_id, scene_path])
 	var event: Area2D = _event_script.new()
-	event.name = str(event_data.get("node", "ImportedEvent"))
+	# Reuse the source node's name, but make it unique: a name colliding with
+	# an existing node makes PackedScene.pack silently drop the duplicate and
+	# the save "succeeds" without the imported event.
+	var base_name := str(event_data.get("node", "ImportedEvent"))
+	if base_name == "":
+		base_name = "ImportedEvent"
+	var taken := {}
+	for node in _iter_tree(scene):
+		taken[str(node.name)] = true
+	var node_name := base_name
+	var counter := 2
+	while taken.has(node_name):
+		node_name = "%s_%d" % [base_name, counter]
+		counter += 1
+	event.name = node_name
 	event.set("event_id", event_id)
 	if position is Dictionary:
 		event.position = Vector2(float(position.get("x", 0.0)), float(position.get("y", 0.0)))

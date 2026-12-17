@@ -96,6 +96,15 @@ diffs before committing; property order may be normalized.
 
 Out-of-range indices and invalid enum values return `ok: false` errors.
 
+**Command indexing contract** (v2.1.1): `command_index`, `position`,
+`from_index`/`to_index` are **top-level** — branch depth does not count.
+The contents of a branch are edited by rewriting the If's `"then"`/`"else"`
+spec arrays through `update_command`/`update_common_command` (partial update:
+any key you omit stays untouched), which `describe_command` reports back as
+`then`/`else` description arrays. `import_event` reuses the source node's
+name for the imported node, uniquified (`Chest_2`, `Chest_3`, …) so the
+packed scene never drops a duplicate.
+
 ### Common events
 - `list_common_events()`, `get_common_event(name)` (full detail)
 - `create_common_event(name, commands := [], trigger := "Action Button")`
@@ -174,7 +183,7 @@ created on first write.
 ```bash
 godot --headless --path . --script res://tests/compile_check.gd   # 93 checks
 godot --headless --path . res://tests/runtime_test.tscn           # 71 checks
-godot --headless --path . res://tests/agent_api_test.tscn         # 122 checks
+godot --headless --path . res://tests/agent_api_test.tscn         # 137 checks
 ```
 
 `tests/agent_api_test.gd` exercises the whole surface against real files in

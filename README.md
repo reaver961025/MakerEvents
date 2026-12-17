@@ -316,7 +316,7 @@ para escribir los tuyos.
 godot --headless --path . --script res://tests/compile_check.gd
 # Smoke test del runtime (71 checks)
 godot --headless --path . res://tests/runtime_test.tscn
-# Battery de la Agent API (122 checks)
+# Battery de la Agent API (137 checks)
 godot --headless --path . res://tests/agent_api_test.tscn
 # Timeline visual estilo Dialogic (28 checks)
 godot --headless --path . res://tests/visual_timeline_test.tscn
@@ -622,7 +622,7 @@ for writing your own.
 godot --headless --path . --script res://tests/compile_check.gd
 # Runtime smoke test (71 checks)
 godot --headless --path . res://tests/runtime_test.tscn
-# Agent API battery (122 checks)
+# Agent API battery (137 checks)
 godot --headless --path . res://tests/agent_api_test.tscn
 # Dialogic-style visual timeline (28 checks)
 godot --headless --path . res://tests/visual_timeline_test.tscn
